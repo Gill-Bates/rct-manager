@@ -19,6 +19,7 @@ from datetime import datetime
 
 from app.errors import ConfigError
 from app.gateway.cache import CacheFreshness, ValueStore, age_seconds
+from app.observability.inbound_status import InboundMetricsSource
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
 
@@ -121,6 +122,11 @@ class MetricsExporter:
                     states.setdefault(label, set()).add(int(code))
                 self._states[metric] = states
         self._warned_codes: set[tuple[str, int]] = set()
+        self._inbound: InboundMetricsSource | None = None
+
+    def set_inbound(self, source: InboundMetricsSource | None) -> None:
+        """Expose the inbound families; None (outbound mode) keeps them out."""
+        self._inbound = source
 
     def set_exposed(self, names: list[str]) -> None:
         """Replace the exposed metric selection; the caller has validated the names."""
@@ -210,6 +216,8 @@ class MetricsExporter:
         self._service_families(family)
         self._device_families(family)
         self._transport_families(family)
+        if self._inbound is not None:
+            self._inbound_families(family, self._inbound)
         if self._service.events is None:  # event export carries the device values instead
             self._value_families(family)
         else:
@@ -248,6 +256,44 @@ class MetricsExporter:
                     "rct_export_last_success_timestamp_seconds", "gauge", "Unix time of the last successful push.",
                     [("rct_export_last_success_timestamp_seconds", "", self._service.export_last_success_unix)],
                 )
+
+    @staticmethod
+    def _inbound_families(family, source: InboundMetricsSource) -> None:
+        devices = source.device_metrics()
+        family(
+            "rct_inbound_listener_up", "gauge", "1 while the inbound listener accepts connections.",
+            [("rct_inbound_listener_up", "", int(source.listener_up()))],
+        )  # fmt: skip
+        family(
+            "rct_inbound_sessions", "gauge", "Attached inbound sessions.",
+            [("rct_inbound_sessions", "", source.sessions())],
+        )  # fmt: skip
+        family(
+            "rct_inbound_sessions_total", "counter", "Inbound session outcomes by result.",
+            [("rct_inbound_sessions_total", _labels(result=result), count)
+             for result, count in source.session_results().items()],
+        )  # fmt: skip
+        family(
+            "rct_inbound_last_frame_timestamp_seconds", "gauge", "Unix time of the last received frame.",
+            [("rct_inbound_last_frame_timestamp_seconds", _labels(device=d.device_id), d.last_frame_unix)
+             for d in devices if d.last_frame_unix is not None],
+        )  # fmt: skip
+        family(
+            "rct_inbound_session_epoch", "gauge", "Connection epoch of the current inbound session.",
+            [("rct_inbound_session_epoch", _labels(device=d.device_id), d.epoch) for d in devices],
+        )  # fmt: skip
+        family(
+            "rct_inbound_unknown_objects_total", "counter", "Pushed values for objects without a catalog entry.",
+            [("rct_inbound_unknown_objects_total", _labels(device=d.device_id), d.unknown_objects) for d in devices],
+        )  # fmt: skip
+        family(
+            "rct_inbound_send_refused_total", "counter", "Frames the inbound send policy kept off the wire.",
+            [("rct_inbound_send_refused_total", _labels(device=d.device_id), d.send_refused) for d in devices],
+        )  # fmt: skip
+        family(
+            "rct_inbound_sends_to_inverter", "gauge", "1 when the active send profile sends frames to the inverter.",
+            [("rct_inbound_sends_to_inverter", "", int(source.sends_to_inverter()))],
+        )  # fmt: skip
 
     def _event_families(self, family) -> None:
         events = self._service.events

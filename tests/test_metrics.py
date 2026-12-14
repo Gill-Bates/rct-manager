@@ -20,6 +20,7 @@ from app.catalog.registry import RegistryCatalog
 from app.errors import ConfigError
 from app.gateway.cache import MemoryCache
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
+from app.observability.inbound_status import InboundDeviceMetrics
 from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
@@ -326,3 +327,37 @@ def test_grace_value_keeps_states_and_reports_age() -> None:
     text, _ = _render_stateset(13, age=15)
     assert _rows(text)["feed_in"] == 1
     assert 'rct_device_metric_age_seconds{device="main",metric="inverter_state"} 15' in text
+class _InboundSource:
+    def listener_up(self) -> bool:
+        return True
+
+    def sessions(self) -> int:
+        return 1
+
+    def session_results(self) -> dict[str, int]:
+        return {"accepted": 3, "rejected_peer": 1, "rejected_limit": 0, "replaced": 1, "idle_timeout": 0}
+
+    def device_metrics(self) -> list[InboundDeviceMetrics]:
+        return [InboundDeviceMetrics("main", 1700000000.0, 2, 4, 5), InboundDeviceMetrics("quiet", None, 0, 0, 0)]
+
+    def sends_to_inverter(self) -> bool:
+        return False
+
+
+def test_inbound_families_use_only_device_and_fixed_result_labels() -> None:
+    exporter = MetricsExporter(MemoryCache(10.0, 20.0), lambda: NOW, ServiceCounters(), [], [], NAMES, [])
+    assert "rct_inbound" not in exporter.render()  # outbound mode exposes no inbound family
+    exporter.set_inbound(_InboundSource())
+    rows = [row for row in _parse(exporter.render()) if row[0].startswith("rct_inbound_")]
+    names = {name for name, _, _ in rows}
+    assert names == {
+        "rct_inbound_listener_up", "rct_inbound_sessions", "rct_inbound_sessions_total",
+        "rct_inbound_last_frame_timestamp_seconds", "rct_inbound_session_epoch",
+        "rct_inbound_unknown_objects_total", "rct_inbound_send_refused_total", "rct_inbound_sends_to_inverter",
+    }
+    assert all(set(labels) <= {"device", "result"} for _, labels, _ in rows)
+    by_series = {(name, tuple(sorted(labels.items()))): value for name, labels, value in rows}
+    assert by_series[("rct_inbound_sessions_total", (("result", "accepted"),))] == 3
+    assert by_series[("rct_inbound_send_refused_total", (("device", "main"),))] == 5
+    assert ("rct_inbound_last_frame_timestamp_seconds", (("device", "quiet"),)) not in by_series
+    assert by_series[("rct_inbound_sends_to_inverter", ())] == 0

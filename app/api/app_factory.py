@@ -43,6 +43,7 @@ from app.admin.forecast_refresh import (
     run_solar_refresh_loop,
     run_spot_market_refresh_loop,
 )
+from app.admin.inbound_api import router as admin_inbound_router
 from app.admin.store import AdminStore
 from app.admin.ui import install_ui
 from app.api.body_limit import BodyLimitMiddleware
@@ -99,10 +100,11 @@ from app.gateway.live_charge_limit import RctLiveChargeLimitProvider
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
 from app.gateway.sample_sink import CompositeSampleSink
-from app.history.gates import check_gate_dependencies, open_gate_store
+from app.history.gates import GateStore, check_gate_dependencies, open_gate_store
 from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
+from app.observability.inbound_status import InboundStatus
 from app.observability.log_stream import TsdbLogHandler, register_tsdb_log_type
 from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import ServiceCounters
@@ -196,6 +198,7 @@ class _Parts:
     exporter: MetricsExporter | None = None
     capture: CaptureRecorder | None = None
     probe: DiagnosticProbe | None = None
+    gate_store: GateStore | None = None
     event_queue: EventQueue | None = None
     event_sink: EventSink | None = None
     event_spool: EventSpool | None = None
@@ -578,6 +581,7 @@ def _build(
     if settings.transport_mode is TransportMode.INBOUND:
         gate_store = open_gate_store(settings)
         check_gate_dependencies(settings, gate_store)
+        parts.gate_store = gate_store
         if settings.inbound_capture_enabled:
             parts.capture = CaptureRecorder(clock.monotonic, clock.now)
             parts.probe = DiagnosticProbe(
@@ -2196,6 +2200,27 @@ def create_app(
     app.state.runtime = runtime
     app.state.admin_desired_settings = settings
     app.state.admin_store = admin_store
+    app.state.gate_store = parts.gate_store
+    inbound_status = InboundStatus(
+        settings=lambda: app.state.runtime.settings,
+        device_endpoints=lambda: parts.device_endpoints,
+        registrations=lambda device_id: next(
+            (v.periodic_registrations() for v in parts.device_views if v.device_id == device_id),
+            0,
+        ),
+        unknown_objects=gateway.unknown_objects,
+        registry=lambda: app.state.inbound_registry,
+        listener=lambda: app.state.inbound_listener,
+        events=lambda: parts.service.events,
+        capture_enabled=lambda: parts.probe is not None,
+    )
+    app.state.inbound_status = inbound_status
+    app.state.inbound_registry = None
+    app.state.inbound_listener = None
+    app.state.capture_recorder = parts.capture
+    app.state.diagnostic_probe = parts.probe
+    if settings.transport_mode is TransportMode.INBOUND and parts.exporter is not None:
+        parts.exporter.set_inbound(inbound_status)
     # Local household-consumption historian: a passive observer of the periodic household_load_power
     # value plus a loop-owned SQLite drain. It is the optimizer's data source and is independent of
     # the TSDB exporter. Built only when an admin store exists (its SQLite persistence); the sink is
@@ -2405,6 +2430,7 @@ def create_app(
     if admin_store is not None:
         app.include_router(admin_router)
         app.include_router(admin_dispatch_router)
+        app.include_router(admin_inbound_router)
         app.include_router(admin_energy_router)
         app.include_router(admin_energy_verification_router)
         install_ui(app)

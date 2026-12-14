@@ -27,6 +27,7 @@ class EndpointCounters:
     last_success_at: datetime | None = None
     last_success_monotonic: float | None = None
     last_periodic_monotonic: float | None = None
+    frames_valid: int = 0  # frames that passed the CRC and framing checks
     discarded_bytes: int = 0
     crc_errors: int = 0  # frames dropped for a CRC mismatch; never reach the cache
     framing_errors: int = 0

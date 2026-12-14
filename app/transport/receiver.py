@@ -177,6 +177,7 @@ class Receiver:
                 self._on_bootloader()
             for frame, frame_end in frames:
                 self._counters.last_frame_at = self._now()
+                self._counters.frames_valid += 1
                 if self._capture is not None:
                     self._capture.frame(frame, sent=False)
                 # Dated by its own last byte, so a batched or multi-read frame neither inherits

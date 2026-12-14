@@ -907,3 +907,83 @@ async def test_pat_cannot_bypass_the_disclaimer(tmp_path):
         # session-only, so the PAT header is ignored and a session is demanded (401, never 200).
         assert (await client.post("/admin/api/accept-disclaimer", headers=bearer)).status_code in (401, 403)
         assert store.disclaimer_required() is True  # nothing was accepted via the PAT path
+# --- Inbound gateway admin API ------------------------------------------------------------------
+def _inbound_app(tmp_path, **overrides):
+    settings = Settings(
+        _env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db",
+        history_ledger_db_path=tmp_path / "rct-history.db", transport_mode="inbound",
+        inbound_allowed_peers=["127.0.0.0/8"],
+        devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=8899)], **overrides)
+    return create_app(settings)
+async def _ready_session(client, password):
+    csrf = await _changed_not_accepted(client, password)
+    accepted = await client.post("/admin/api/accept-disclaimer", headers={"X-CSRF-Token": csrf})
+    assert accepted.status_code == 200
+    return {"X-CSRF-Token": csrf}
+@pytest.mark.asyncio
+async def test_inbound_report_marks_features_unverified_and_never_calls_a_sending_profile_passive(tmp_path):
+    app = _inbound_app(tmp_path, inbound_push_mode="registered_push")
+    async with _api_client(app) as client:
+        await _ready_session(client, app.state.first_start_password)
+        body = (await client.get("/admin/api/inbound")).json()
+        assert body["transport_mode"] == "inbound"
+        profile = body["send_profile"]
+        assert profile["profile"] == ["registered_push"] and profile["sends_to_inverter"] is True
+        assert "read_periodically" in profile["allowed_frame_classes"]
+        assert "receive only" not in profile["description"] and "passive" not in profile["description"]
+        assert {g["state"] for g in body["gates"].values()} == {"open"}
+        assert set(body["features"].values()) == {"unverified"}
+        assert body["audit_findings"] == []
+        assert body["devices"][0]["device_id"] == "main" and body["devices"][0]["peer"] is None
+@pytest.mark.asyncio
+async def test_inbound_receive_only_report_sends_nothing(tmp_path):
+    app = _inbound_app(tmp_path)
+    async with _api_client(app) as client:
+        await _ready_session(client, app.state.first_start_password)
+        profile = (await client.get("/admin/api/inbound")).json()["send_profile"]
+        assert profile["profile"] == ["receive_only"] and profile["allowed_frame_classes"] == []
+        assert profile["sends_to_inverter"] is False
+@pytest.mark.asyncio
+async def test_outbound_report_has_no_gates_and_gate_routes_refuse(tmp_path):
+    app = create_app(Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db"))
+    async with _api_client(app) as client:
+        h = await _ready_session(client, app.state.first_start_password)
+        body = (await client.get("/admin/api/inbound")).json()
+        assert body["transport_mode"] == "outbound" and body["gates"] is None and body["send_profile"] is None
+        assert (await client.put("/admin/api/inbound/gates/G1", headers=h, json={"state": "no_go"})).status_code == 409
+@pytest.mark.asyncio
+async def test_gate_go_needs_a_capture_reference_and_a_session(tmp_path):
+    app = _inbound_app(tmp_path)
+    async with _api_client(app) as client:
+        h = await _ready_session(client, app.state.first_start_password)
+        url = "/admin/api/inbound/gates/G2"
+        assert (await client.put(url, headers=h, json={"state": "go"})).status_code == 400
+        assert (await client.put("/admin/api/inbound/gates/G9", headers=h, json={"state": "go"})).status_code == 404
+        ok = await client.put(url, headers=h, json={"state": "go", "capture_ref": "capture-1"})
+        assert ok.status_code == 200
+        assert ok.json()["gates"]["G2"]["state"] == "go" and ok.json()["gates"]["G2"]["operator"] == "admin"
+        assert ok.json()["features"]["inbound_telemetry"] == "unverified"  # G1 is still open
+    token = app.state.admin_store.create_token("rw", "read/write", None)[1]
+    async with _api_client(app) as anonymous:
+        denied = await anonymous.put(url, headers={"Authorization": f"Bearer {token}"}, json={"state": "no_go"})
+        assert denied.status_code == 403
+@pytest.mark.asyncio
+async def test_probe_and_capture_are_session_only_and_need_capture_enabled(tmp_path):
+    app = _inbound_app(tmp_path)
+    async with _api_client(app) as client:
+        h = await _ready_session(client, app.state.first_start_password)
+        probe = await client.post("/admin/api/inbound/probe", headers=h, json={"kind": "serial", "confirm": True})
+        assert probe.status_code == 409
+        assert (await client.get("/admin/api/inbound/capture")).status_code == 404
+    (tmp_path / "capture").mkdir()
+    app = _inbound_app(tmp_path / "capture", inbound_capture_enabled=True)
+    async with _api_client(app) as client:
+        h = await _ready_session(client, app.state.first_start_password)
+        unconfirmed = await client.post("/admin/api/inbound/probe", headers=h, json={"kind": "serial"})
+        assert unconfirmed.status_code == 400
+        capture = await client.get("/admin/api/inbound/capture")
+        assert capture.status_code == 200 and "attachment" in capture.headers["content-disposition"]
+        assert capture.json()["sessions"] == []
+    token = app.state.admin_store.create_token("rw", "read/write", None)[1]
+    async with _api_client(app) as bearer:
+        assert (await bearer.get("/admin/api/inbound/capture", headers={"Authorization": f"Bearer {token}"})).status_code == 403
