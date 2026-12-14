@@ -13,7 +13,7 @@ verify the mode on real hardware.
 !!! danger "Do not expose port 8899 to the internet"
     The inbound listener accepts unauthenticated TCP connections from the inverter. Bind it to a LAN
     address, reach it only over the LAN or a VPN, and add a firewall rule that allows only the inverter
-    address to connect. `INBOUND_ALLOWED_PEERS` is a second line of defence, not a replacement. NAT between
+    address to connect. **Allowed peers** is a second line of defence, not a replacement. NAT between
     inverter and gateway hides the real peer address; it is not supported for installations with more than
     one inverter.
 
@@ -78,7 +78,7 @@ sequenceDiagram
 
 - The device `host` is the **expected source IP** of the inverter (an IP literal); the device port is
   ignored. Two devices must not share a host in inbound mode.
-- A connection from an address that is not in `INBOUND_ALLOWED_PEERS`, or that matches no device, is
+- A connection from an address that is not in **Allowed peers**, or that matches no device, is
   closed without sending anything. The session limit is 4 (fewer if fewer devices exist).
 - A second connection from the same peer replaces the first (newest wins). The epoch increases and
   frames of the replaced session are never processed.
@@ -98,7 +98,7 @@ not allow. The profile is derived from the settings and reported by `GET /admin/
 | Profile | Settings | Sends to the inverter | Allowed frame classes |
 | --- | --- | --- | --- |
 | `receive_only` | default | **No**, not a single byte | none |
-| `registered_push` | `INBOUND_PUSH_MODE=registered_push` | yes | `READ_PERIODICALLY` registration once per session epoch (up to 64 objects), `pas.period` read; `pas.period` write only with `INBOUND_PAS_PERIOD_WRITE=true` |
+| `registered_push` | **Push mode** `registered_push` | yes | `READ_PERIODICALLY` registration once per session epoch (up to 64 objects), `pas.period` read; `pas.period` write only with `INBOUND_PAS_PERIOD_WRITE=true` |
 | `history_queries_enabled` | `HISTORY_SYNC_ENABLED=true` | yes | one serial-number `READ` per session and logger queries (`WRITE` of a timestamp on the wire) |
 | `diagnostic_probe` | operator-triggered | yes, once per trigger | exactly one serial `READ` or one logger query |
 
@@ -185,15 +185,17 @@ Per-series state, open `MISSING` ranges, collisions and findings are in the same
 
 ## Settings
 
-| Variable | Default | Meaning |
+The gateway settings live in the **Inbound Push Gateway** card on the GUI **TSDB** page and are not environment variables. **Apply and restart** saves them and restarts the service gracefully; the inverter session reconnects. They are session-only (no API token can read or change them). The event and history rows are environment variables.
+
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `TRANSPORT_MODE` | `outbound` | `inbound` makes the gateway listen for the inverter |
-| `INBOUND_BIND_ADDRESS` | `0.0.0.0` | Listener address; bind a LAN address |
-| `INBOUND_PORT` | `8899` | Listener port |
-| `INBOUND_ALLOWED_PEERS` | empty | Networks (CIDR) allowed to connect; required in inbound mode, and every device host must be inside it |
-| `INBOUND_PUSH_MODE` | `receive_only` | `receive_only` or `registered_push` (needs gate G4 not `no_go`) |
-| `INBOUND_PAS_PERIOD_WRITE` | `false` | Allow the `pas.period` write in `registered_push` |
-| `INBOUND_CAPTURE_ENABLED` | `false` | Bounded in-memory capture and the diagnostic probe |
+| Enable inbound gateway | off | On makes the gateway listen for the inverter |
+| Listen address | `0.0.0.0` | Listener address; bind a LAN address |
+| Listen port | `8899` | Listener port |
+| Allowed peers | empty | Networks (CIDR) allowed to connect; required in inbound mode, and every device host must be inside it |
+| Push mode | `receive_only` | `receive_only` or `registered_push` (needs gate G4 not `no_go`) |
+| Write PAS period | `false` | Allow the `pas.period` write in `registered_push` |
+| Capture frames | `false` | Bounded in-memory capture and the diagnostic probe |
 | `EVENT_EXPORT_ENABLED` | `false` | Event stream into the live table |
 | `EVENT_SPOOL_ENABLED` | `false` | Durable spool for events |
 | `HISTORY_SYNC_ENABLED` | `false` | Native logger history (inbound: needs gate G3 not `no_go`) |
@@ -202,7 +204,7 @@ Per-series state, open `MISSING` ranges, collisions and findings are in the same
 | `INFLUXDB_HISTORY_SHARED_BUCKET` | `false` | Explicit consent to use the live bucket for history |
 | `HISTORY_LEDGER_DB_PATH` | `data/rct-history.db` | Coverage ledger and gate store |
 
-`TRANSPORT_MODE`, the listener address and the port apply after a restart. Startup is refused with a
+A saved gateway change restarts the service by itself. Startup is refused with a
 clear message when a setting combination is invalid or a dependent gate is `no_go`.
 
 ## Hardware gates
@@ -210,7 +212,7 @@ clear message when a setting combination is invalid or a dependent gate is `no_g
 The admin API stores one report per gate (`open`, `go`, `no_go`, time, firmware, capture reference). The
 system never sets a gate to `go` itself; an operator does that with a capture as evidence
 (`PUT /admin/api/inbound/gates/{gate}`, session only). A diagnostic probe
-(`POST /admin/api/inbound/probe`, needs `INBOUND_CAPTURE_ENABLED`, confirmation required) sends exactly
+(`POST /admin/api/inbound/probe`, needs **Capture frames**, confirmation required) sends exactly
 one request in the current session and stores request, answer or timeout and a capture excerpt under G3.
 
 | Gate | Tests | Question | Go criterion | On no-go |

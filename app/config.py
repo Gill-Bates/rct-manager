@@ -256,6 +256,13 @@ _SECURITY_RELEVANT_ENV_NAMES = frozenset(
         "DISPATCH_SOC_STRATEGY_EXTERNAL_CODE",
         "DISPATCH_BATTERY_DISCHARGE_POSITIVE",
         "DISPATCH_GRID_IMPORT_POSITIVE",
+        "TRANSPORT_MODE",
+        "INBOUND_BIND_ADDRESS",
+        "INBOUND_PORT",
+        "INBOUND_ALLOWED_PEERS",
+        "INBOUND_PUSH_MODE",
+        "INBOUND_PAS_PERIOD_WRITE",
+        "INBOUND_CAPTURE_ENABLED",
     }
 )
 
@@ -304,13 +311,6 @@ OPERATOR_FIELDS = frozenset(
         "questdb_downsampling",
         "questdb_raw_retention_days",
         "questdb_retention_days",
-        "transport_mode",
-        "inbound_bind_address",
-        "inbound_port",
-        "inbound_allowed_peers",
-        "inbound_push_mode",
-        "inbound_pas_period_write",
-        "inbound_capture_enabled",
         "event_export_enabled",
         "event_spool_enabled",
         "history_sync_enabled",
@@ -325,7 +325,14 @@ OPERATOR_FIELDS = frozenset(
 def listener_signature(settings: "Settings") -> tuple[object, ...]:
     """What the process binds to; a change needs the listener restart. Inbound keys count only in inbound mode."""
     inbound = (
-        (settings.inbound_bind_address, settings.inbound_port)
+        (
+            settings.inbound_bind_address,
+            settings.inbound_port,
+            tuple(str(peer) for peer in settings.inbound_allowed_peers),
+            settings.inbound_push_mode,
+            settings.inbound_pas_period_write,
+            settings.inbound_capture_enabled,
+        )
         if settings.transport_mode is TransportMode.INBOUND
         else ()
     )

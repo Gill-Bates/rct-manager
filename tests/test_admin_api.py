@@ -326,7 +326,9 @@ async def test_admin_writes_need_admin_session_or_read_write_pat(tmp_path, auth_
         seen = (await client.get("/admin/api/settings", headers=bearer(write_pat))).json()["settings"]
         assert "metrics_rate_limit_requests" in seen
         assert not ({"docs_public", "auth_required", "trusted_proxies", "bind_address", "behind_reverse_proxy",
-                     "forwarded_header", "metrics_require_token", "metrics_trusted_sources"} & set(seen))
+                     "forwarded_header", "metrics_require_token", "metrics_trusted_sources",
+                     "transport_mode", "inbound_port", "inbound_allowed_peers", "inbound_push_mode",
+                     "inbound_pas_period_write", "inbound_capture_enabled"} & set(seen))
         # Retention stays readable for a PAT; only writing it is session-only.
         assert "questdb_retention_days" in seen
         bad_id = await client.put("/admin/api/settings", json={"devices": [{"host": "192.0.2.5", "device_id": ["x"]}]},
@@ -339,7 +341,8 @@ async def test_admin_writes_need_admin_session_or_read_write_pat(tmp_path, auth_
             ("enable_write_support", True), ("docs_public", True), ("devices", [{"host": "192.0.2.99", "port": 8899}]),
             ("influxdb_hostname", "attacker.example"), ("questdb_hostname", "attacker.example"),
             ("influxdb_token", "stolen"), ("questdb_password", "stolen"), ("db_type", "questdb"),
-            ("bind_port", 9999), ("log_level", "DEBUG"),
+            ("bind_port", 9999), ("log_level", "DEBUG"), ("transport_mode", "inbound"),
+            ("inbound_allowed_peers", ["10.0.0.0/8"]), ("inbound_capture_enabled", True),
             ("questdb_retention_days", 1), ("questdb_raw_retention_days", 1),
         ):
             denied = await client.put("/admin/api/settings", json={key: value}, headers=bearer(write_pat))

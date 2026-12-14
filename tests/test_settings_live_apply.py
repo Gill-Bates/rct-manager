@@ -214,6 +214,58 @@ async def test_inbound_switch_is_refused_while_a_gate_rules_a_setting_out(tmp_pa
         assert h.app.state.admin_desired_settings == before
 
 
+async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile_changes(tmp_path):
+    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
+    async with _admin(tmp_path, **ledger) as (h, headers):
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        outbound = await _put(h, headers, {"inbound_capture_enabled": True, "inbound_push_mode": "registered_push"})
+        assert outbound.status_code == 200 and outbound.json()["applying"] is False
+        body = {
+            "transport_mode": "inbound",
+            "inbound_allowed_peers": ["192.0.2.0/24"],
+            "inbound_bind_address": "127.0.0.1",
+            "inbound_port": _free_port(),
+            "inbound_push_mode": "receive_only",
+            "inbound_pas_period_write": False,
+            "inbound_capture_enabled": True,
+        }
+        saved = await _put(h, headers, body)
+        assert saved.status_code == 200 and saved.json()["applying"] is True
+        view = (await h.client.get("/admin/api/settings", headers=headers)).json()["settings"]
+        assert {key: view[key] for key in body} == body
+        await asyncio.sleep(0.3)
+        assert calls == ["restart"]
+
+
+async def test_gateway_switch_without_peers_is_refused_with_the_rule_named(tmp_path):
+    async with _admin(tmp_path, history_ledger_db_path=tmp_path / "rct-history.db") as (h, headers):
+        before = h.app.state.admin_desired_settings
+        refused = await _put(h, headers, {"transport_mode": "inbound"})
+        assert refused.status_code == 400 and "INBOUND_ALLOWED_PEERS" in refused.json()["detail"]
+        assert h.app.state.admin_desired_settings == before
+
+
+async def test_gateway_port_equal_to_the_http_port_is_refused(tmp_path):
+    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], "history_ledger_db_path": tmp_path / "rct-history.db"}
+    async with _admin(tmp_path, **peers) as (h, headers):
+        before = h.app.state.admin_desired_settings
+        port = h.app.state.runtime.settings.bind_port
+        refused = await _put(h, headers, {"transport_mode": "inbound", "inbound_port": port})
+        assert refused.status_code == 409 and "differ from the HTTP port" in refused.json()["detail"]
+        assert h.app.state.admin_desired_settings == before
+
+
+async def test_registered_push_is_refused_while_gate_g4_is_no_go(tmp_path):
+    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], "history_ledger_db_path": tmp_path / "rct-history.db"}
+    async with _admin(tmp_path, **peers) as (h, headers):
+        open_gate_store(h.app.state.admin_desired_settings).set(GateId.G4, GateState.NO_GO, "alice")
+        refused = await _put(
+            h, headers, {"transport_mode": "inbound", "inbound_port": _free_port(), "inbound_push_mode": "registered_push"}
+        )
+        assert refused.status_code == 409 and "G4" in refused.json()["detail"]
+
+
 async def test_settings_view_tells_the_ui_whether_the_service_runs_in_a_container(tmp_path, monkeypatch):
     async with _admin(tmp_path) as (h, _headers):
         monkeypatch.setattr("app.admin.api.in_container", lambda: False)

@@ -109,7 +109,7 @@ async def post_probe(body: ProbeRequest, request: Request) -> dict:
     require_admin(request, mutation=True, session_only=True)
     probe = getattr(request.app.state, "diagnostic_probe", None)
     if probe is None:
-        raise HTTPException(409, "The diagnostic probe needs inbound mode with INBOUND_CAPTURE_ENABLED")
+        raise HTTPException(409, "The diagnostic probe needs inbound mode with capture enabled on the TSDB page")
     device_id = body.device_id
     if device_id is None:
         ids = [row["device_id"] for row in _status(request).devices()]
@@ -143,7 +143,7 @@ def get_capture(request: Request) -> Response:
     require_admin(request, sensitive=True, session_only=True)
     recorder = getattr(request.app.state, "capture_recorder", None)
     if recorder is None:
-        raise HTTPException(404, "Capture is disabled (INBOUND_CAPTURE_ENABLED)")
+        raise HTTPException(404, "Capture is disabled (enable it on the TSDB page)")
     return Response(
         json.dumps(recorder.export(), indent=2),
         media_type="application/json",

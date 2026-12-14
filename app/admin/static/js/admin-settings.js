@@ -114,11 +114,13 @@
   const FAILURE_MESSAGES = {
     general: (reason) => `Not saved (${reason}). The value was restored — enter it again.`,
     export: (reason) => `The export settings were not saved (${reason}).`,
+    gateway: (reason) => `The gateway settings were not saved (${reason}).`,
     parameters: (reason) => `Not saved (${reason}). The list was reloaded from the server — apply your change again.`,
   };
   function failureMessage(id, reason) { return (FAILURE_MESSAGES[id] || FAILURE_MESSAGES.general)(reason); }
 
   function sectionOf(key) {
+    if (gatewayKeys.has(key)) return 'gateway';
     return exportFields.some((field) => field.key === key) ? 'export' : 'general';
   }
 
@@ -160,6 +162,7 @@
   // server's own state and could overwrite a concurrent change from another session.
   const RETRY_ACTIONS = {
     export: () => { applyExport().catch(() => { }); },
+    gateway: () => { applyGateway().catch(() => { }); },
   };
 
   function renderSectionAlert(id, message) {
@@ -204,6 +207,7 @@
       } else lastIncompleteToast.delete(id);
     }
     refreshExportBar();
+    refreshGatewayBar();
     const label = $('save-state');
     if (!label) return; // absent on tokens/about/login/change-password; the alerts above are independent
     let top = 'idle';
@@ -356,6 +360,7 @@
         if (pendingKeys.has(key)) continue;  // re-queued during the request: that value wins
         if (isSecretKey(key)) continue;      // the committed view holds no raw secret, only _configured
         if (sectionOf(key) === 'export') continue; // the Apply form keeps what was typed so it can be corrected
+        if (sectionOf(key) === 'gateway') continue; // same for the gateway card
         settingsDraft[key] = structuredClone(settingsCommitted[key]);
         const control = $(`setting-${key}`);
         if (!control) continue;

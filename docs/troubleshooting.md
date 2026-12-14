@@ -100,7 +100,7 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 ## Inbound session does not arrive
 - **Likely cause:** the inverter does not point at this service (the server address is set in the
   vendor app and never written by RCT Manager), a firewall blocks port 8899, or the inverter address is
-  not in `INBOUND_ALLOWED_PEERS`.
+  not in the allowed peers of the gateway (GUI **TSDB** page).
 - **First check:** `GET /admin/api/inbound` (`listener`, `sessions`) and `rct_inbound_sessions_total`
   with the result `rejected_peer` or `rejected_limit`.
 - **Fix:** match the device host to the inverter's source IP, allow the network, open the port on the
@@ -111,7 +111,7 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
   framing. `receive_only` sends nothing by design; REST answers `inbound_send_refused` for values
   that are not cached.
 - **First check:** the device's `frames_valid`, `frames_crc_failed` and `discarded_bytes` in
-  `GET /admin/api/inbound`; enable `INBOUND_CAPTURE_ENABLED` and export the capture.
+  `GET /admin/api/inbound`; enable **Capture frames** on the GUI **TSDB** page and export the capture.
 - **Fix:** follow the hardware test plan H1 to H3; use `registered_push` only after gate G4 is `go`.
 
 ## History stays `UNKNOWN` or `MISSING`

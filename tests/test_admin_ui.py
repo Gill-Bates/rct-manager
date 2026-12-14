@@ -823,6 +823,29 @@ def test_export_group_is_withheld_as_a_group_and_revalidated_at_send_time():
     )
 
 
+def test_tsdb_gateway_card_mirrors_the_server_inbound_settings_and_applies_explicitly():
+    from app.admin.api import _EDITABLE, _SESSION_ONLY_SETTINGS
+
+    js = _admin_js()
+    gateway = (ADMIN_DIR / "static/js/admin-settings-gateway.js").read_text(encoding="utf-8")
+    fields = gateway[gateway.index("const gatewayFields = [") : gateway.index("const gatewayKeys")]
+    keys = set(re.findall(r"\{ key: '(\w+)'", fields))
+    assert keys == {
+        "transport_mode", "inbound_allowed_peers", "inbound_bind_address", "inbound_port",
+        "inbound_push_mode", "inbound_pas_period_write", "inbound_capture_enabled",
+    }
+    assert keys <= set(_EDITABLE) and keys <= set(_SESSION_ONLY_SETTINGS)
+    assert "min: 1, max: 65535" in fields
+    # The gateway is its own save section: never autosaved, never the export card.
+    assert "if (gatewayKeys.has(key)) return 'gateway';" in js
+    assert "gateway: () => { applyGateway()" in js
+    assert "buildApplyBar('gateway', {" in gateway and "export-card" not in gateway
+    assert "flushSettings({ sections: ['gateway'] })" in gateway
+    assert "confirmAction(" in gateway
+    assert "admin-settings-gateway.js" in (ADMIN_DIR / "templates/base.html").read_text(encoding="utf-8")
+    assert "renderGatewayCard()" in js
+
+
 def test_tsdb_form_has_a_button_only_apply_bar_and_only_the_master_switch_autosaves():
     js = _admin_js()
     html = (TEMPLATES / "tsdb.html").read_text(encoding="utf-8")

@@ -500,15 +500,21 @@ def test_inbound_defaults() -> None:
     assert settings.history_ledger_db_path.name == "rct-history.db"
 
 
-def test_inbound_settings_are_operator_fields() -> None:
-    names = {
-        "transport_mode",
-        "inbound_bind_address",
-        "inbound_port",
-        "inbound_allowed_peers",
-        "inbound_push_mode",
-        "inbound_pas_period_write",
-        "inbound_capture_enabled",
+_GATEWAY_ENV = {
+    "TRANSPORT_MODE": "inbound",
+    "INBOUND_BIND_ADDRESS": "127.0.0.1",
+    "INBOUND_PORT": "9900",
+    "INBOUND_ALLOWED_PEERS": "10.0.0.0/24",
+    "INBOUND_PUSH_MODE": "registered_push",
+    "INBOUND_PAS_PERIOD_WRITE": "true",
+    "INBOUND_CAPTURE_ENABLED": "true",
+}
+
+
+def test_gateway_settings_are_admin_settings_not_operator_fields() -> None:
+    names = {name.lower() for name in _GATEWAY_ENV}
+    assert not names & OPERATOR_FIELDS
+    assert {
         "event_export_enabled",
         "event_spool_enabled",
         "history_sync_enabled",
@@ -516,24 +522,25 @@ def test_inbound_settings_are_operator_fields() -> None:
         "influxdb_history_bucket",
         "influxdb_history_shared_bucket",
         "history_ledger_db_path",
-    }
-    assert names <= OPERATOR_FIELDS
+    } <= OPERATOR_FIELDS
 
 
-def test_inbound_settings_are_read_from_the_environment(monkeypatch, tmp_path) -> None:
+def test_gateway_environment_is_ignored_with_a_warning(
+    monkeypatch, tmp_path, caplog
+) -> None:
     monkeypatch.setenv("DEVICES", "wr1=10.0.0.5:8899")
-    monkeypatch.setenv("TRANSPORT_MODE", "inbound")
-    monkeypatch.setenv("INBOUND_ALLOWED_PEERS", "10.0.0.0/24, 192.168.1.7")
-    monkeypatch.setenv("INBOUND_PORT", "9900")
     monkeypatch.setenv("HISTORY_LEDGER_DB_PATH", str(tmp_path / "h.db"))
-    settings = load_settings()
-    assert settings.transport_mode is TransportMode.INBOUND
-    assert [str(n) for n in settings.inbound_allowed_peers] == [
-        "10.0.0.0/24",
-        "192.168.1.7/32",
-    ]
-    assert settings.inbound_port == 9900
+    for name, value in _GATEWAY_ENV.items():
+        monkeypatch.setenv(name, value)
+    with caplog.at_level("INFO", logger="app.config"):
+        settings = load_settings()
+    assert settings.transport_mode is TransportMode.OUTBOUND
+    assert settings.inbound_port == 8899
+    assert not settings.inbound_allowed_peers
     assert settings.history_ledger_db_path == tmp_path / "h.db"
+    messages = _ignored_messages(caplog)
+    assert all(name in messages["WARNING"] for name in _GATEWAY_ENV)
+    assert "9900" not in messages["WARNING"]
 
 
 def test_inbound_mode_never_enables_write_support() -> None:

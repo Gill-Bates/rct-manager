@@ -34,6 +34,7 @@ from app.config import (
     Settings,
     TokenRole,
     TransportMode,
+    format_validation_error,
     listener_signature,
 )
 from app.dispatch.controller import ReconfigurationRejected
@@ -145,6 +146,10 @@ _EDITABLE = (
             "transport_mode",
             "inbound_bind_address",
             "inbound_port",
+            "inbound_allowed_peers",
+            "inbound_push_mode",
+            "inbound_pas_period_write",
+            "inbound_capture_enabled",
             "log_level",
             "behind_reverse_proxy",
             "trusted_proxies",
@@ -170,6 +175,21 @@ _LISTENER_KEYS = frozenset(
         "transport_mode",
         "inbound_bind_address",
         "inbound_port",
+        "inbound_allowed_peers",
+        "inbound_push_mode",
+        "inbound_pas_period_write",
+        "inbound_capture_enabled",
+    }
+)
+_INBOUND_KEYS = frozenset(
+    {
+        "transport_mode",
+        "inbound_bind_address",
+        "inbound_port",
+        "inbound_allowed_peers",
+        "inbound_push_mode",
+        "inbound_pas_period_write",
+        "inbound_capture_enabled",
     }
 )
 _LIVE = (
@@ -212,6 +232,10 @@ _SESSION_ONLY_SETTINGS = frozenset(
         "transport_mode",
         "inbound_bind_address",
         "inbound_port",
+        "inbound_allowed_peers",
+        "inbound_push_mode",
+        "inbound_pas_period_write",
+        "inbound_capture_enabled",
         "log_level",
     }
 )
@@ -658,7 +682,11 @@ def _settings_view(settings: Settings) -> dict[str, Any]:
         value = getattr(settings, key)
         if key == "devices":
             result[key] = [device.model_dump(mode="json") for device in value]
-        elif key in {"trusted_proxies", "metrics_trusted_sources"}:
+        elif key in {
+            "trusted_proxies",
+            "metrics_trusted_sources",
+            "inbound_allowed_peers",
+        }:
             result[key] = [str(item) for item in value]
         elif key in {"bind_address", "inbound_bind_address"}:
             result[key] = str(value)
@@ -976,8 +1004,12 @@ def _put_settings_locked(
         _check_listener(
             runtime.settings, request.app.state.admin_desired_settings, body
         )
-    if "transport_mode" in body:
+    if {"transport_mode", "inbound_push_mode"} & set(body):
         _check_gates(request.app.state.admin_desired_settings, body)
+    if _INBOUND_KEYS & set(body):
+        _check_inbound_listener(
+            runtime.settings, request.app.state.admin_desired_settings, body
+        )
     write_generation = 0
     with (
         _SETTINGS_LOCK
@@ -986,6 +1018,8 @@ def _put_settings_locked(
         try:
             updated = _store(request).merge_operator_settings(previous, body)
         except ValidationError as exc:
+            if _INBOUND_KEYS & set(body):
+                raise HTTPException(400, format_validation_error(exc)) from exc
             raise HTTPException(400, "Invalid setting") from exc
         request.app.state.admin_desired_settings = updated
         changed_export_keys = {
@@ -1113,6 +1147,38 @@ def _check_listener(running: Settings, desired: Settings, body: dict[str, Any]) 
     )
     if reason is not None:
         raise HTTPException(409, f"{reason} The previous listener stays active.")
+
+
+def _check_inbound_listener(
+    running: Settings, desired: Settings, body: dict[str, Any]
+) -> None:
+    """Refuse an inbound listener that clashes with the HTTP port or cannot be bound, before saving."""
+    try:
+        candidate = Settings.model_validate({**desired.model_dump(), **body})
+    except ValidationError:
+        return  # the model validation of the merge reports the malformed value
+    if candidate.transport_mode is not TransportMode.INBOUND:
+        return
+    address, port = str(candidate.inbound_bind_address), candidate.inbound_port
+    if port == candidate.bind_port:
+        raise HTTPException(
+            409,
+            "The inbound port must differ from the HTTP port. The previous settings stay active.",
+        )
+    inbound_running = running.transport_mode is TransportMode.INBOUND
+    if inbound_running and (address, port) == (
+        str(running.inbound_bind_address),
+        running.inbound_port,
+    ):
+        return
+    reason = probe_listener(
+        address,
+        port,
+        port_unchanged=inbound_running and port == running.inbound_port,
+        current_address=str(running.inbound_bind_address) if inbound_running else None,
+    )
+    if reason is not None:
+        raise HTTPException(409, f"{reason} The previous settings stay active.")
 
 
 class _TransitionBusy(RuntimeError):

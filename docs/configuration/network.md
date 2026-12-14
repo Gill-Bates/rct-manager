@@ -42,19 +42,18 @@ warns before applying the change.
 
 ## Inbound listener
 
-With `TRANSPORT_MODE=inbound` the service listens on `INBOUND_BIND_ADDRESS:INBOUND_PORT` (default
+With the gateway enabled on the GUI **TSDB** page the service listens on the configured listen address and port (default
 `0.0.0.0:8899`) for the inverter, which connects outbound. The inverter host entry becomes the expected
 source IP of the inverter.
 
 !!! danger
     Never expose this port unprotected to the public internet. It speaks an unauthenticated binary
     protocol. Bind a LAN address, reach it only over the LAN or a VPN, and add a firewall rule that
-    allows only the inverter address to connect. `INBOUND_ALLOWED_PEERS` closes other peers without a
+    allows only the inverter address to connect. **Allowed peers** closes other peers without a
     byte but does not replace the firewall. NAT between inverter and service hides the real peer and
     is not supported with several inverters.
 
-In a container publish the port on the LAN address only, for example `192.168.1.10:8899:8899`; the
-default compose file publishes nothing for it. See [Inbound Push Gateway](../architecture/inbound-gateway.md).
+In a container the default compose file publishes port 8899 on all host interfaces (`RCT_INBOUND_PORT` sets the host port). Restrict it to the LAN address, for example `192.168.1.10:8899:8899`, or with a firewall; keep the container side at 8899. See [Inbound Push Gateway](../architecture/inbound-gateway.md).
 
 ## Behind a reverse proxy
 

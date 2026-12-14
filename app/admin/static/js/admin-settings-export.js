@@ -304,7 +304,8 @@
           card('console', 'Status & Log', [consoleNode], 'card-span-all'),
         );
       }
-      host.replaceChildren(...cards);
+      const gateway = page === 'tsdb' ? renderGatewayCard() : null;
+      host.replaceChildren(...(gateway ? [gateway] : []), ...cards);
       refreshExportBar();
     };
     $('export-actions')?.replaceChildren(buildApplyBar('export', {

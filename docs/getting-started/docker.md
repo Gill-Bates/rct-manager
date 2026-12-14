@@ -43,7 +43,7 @@ Compose reads `../settings.env` relative to `docker/compose.yaml` (see
     published port stops reaching the service until `BIND_PORT` and the mapping match the new
     port. The GUI warns before applying the change.
 
-The shell variables `RCT_API_PORT` (host port, default `8000`), `RCT_API_TAG` (image tag, required: Compose stops
+The shell variables `RCT_API_PORT` (host port, default `8000`), `RCT_INBOUND_PORT` (host port of the inbound gateway, default `8899`; the container side stays `8899`), `RCT_API_TAG` (image tag, required: Compose stops
 without it) and `TZ` (default `Etc/UTC`) are read by `docker/compose.yaml` itself.
 
 ## Tokens

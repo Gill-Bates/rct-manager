@@ -32,16 +32,10 @@ A set variable that is an internal setting but not one of these names is logged 
 
 ## Inbound mode, event export and history
 
-Optional and off by default; the full description is in [Inbound Push Gateway](../architecture/inbound-gateway.md#settings).
+Optional and off by default. The Inbound Push Gateway has no variables: enable it on the GUI **TSDB** page ([Inbound Push Gateway](../architecture/inbound-gateway.md#settings)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRANSPORT_MODE` | `outbound` | `inbound`: the inverter connects to this service. Applies after a restart |
-| `INBOUND_BIND_ADDRESS` / `INBOUND_PORT` | `0.0.0.0` / `8899` | Listener of the inbound mode; bind a LAN address and never expose it to the internet ([Network and TLS](network.md#inbound-listener)) |
-| `INBOUND_ALLOWED_PEERS` | empty | Networks (CIDR) allowed to connect; required in inbound mode |
-| `INBOUND_PUSH_MODE` | `receive_only` | `receive_only` sends nothing; `registered_push` registers periodic reads |
-| `INBOUND_PAS_PERIOD_WRITE` | `false` | Allow the `pas.period` write with `registered_push` |
-| `INBOUND_CAPTURE_ENABLED` | `false` | Bounded diagnostic capture and probe |
 | `EVENT_EXPORT_ENABLED` / `EVENT_SPOOL_ENABLED` | `false` / `false` | Event stream into the live table, optionally with a durable spool ([Push export](export.md#event-export)) |
 | `HISTORY_SYNC_ENABLED` | `false` | Native logger history into a separate dataset ([Push export](export.md#history-dataset)) |
 | `HISTORY_RETENTION_DAYS` | `0` | TTL of the history dataset, `0` keeps everything |
@@ -59,7 +53,7 @@ with `HMAC_SECRET`, like `data/rct.db`.
 
 ## GUI-only settings
 
-Authentication, API tokens, devices, write support and reverse-proxy mode are set in the admin GUI. `AUTH_REQUIRED`, `API_TOKENS`, `API_TOKENS_FILE`, `BEHIND_REVERSE_PROXY` and `ENABLE_WRITE_SUPPORT` are ignored with a startup warning; `DEVICES` with an `INFO` note.
+Authentication, API tokens, devices, write support and reverse-proxy mode are set in the admin GUI. `AUTH_REQUIRED`, `API_TOKENS`, `API_TOKENS_FILE`, `BEHIND_REVERSE_PROXY` and `ENABLE_WRITE_SUPPORT`, `TRANSPORT_MODE` and `INBOUND_BIND_ADDRESS`, `INBOUND_PORT`, `INBOUND_ALLOWED_PEERS`, `INBOUND_PUSH_MODE`, `INBOUND_PAS_PERIOD_WRITE`, `INBOUND_CAPTURE_ENABLED` (the Inbound Push Gateway) are ignored with a startup warning; `DEVICES` with an `INFO` note.
 
 ## Validate a configuration
 
