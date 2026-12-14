@@ -30,6 +30,26 @@ A set variable that is an internal setting but not one of these names is logged 
 | `METRICS_EXPORT_ENABLED`                                                        | `true`                           | `false` pauses the push export without losing its connection settings                                                                                                                                                                                                                                                                                                                                                                    |
 | `METRICS_EXPORT_INTERVAL_SECONDS`                                               | `30`                             | Export interval in seconds, 5 to 3600                                                                                                                                                                                                                                                                                                                                                                                                    |
 
+## Inbound mode, event export and history
+
+Optional and off by default; the full description is in [Inbound Push Gateway](../architecture/inbound-gateway.md#settings).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRANSPORT_MODE` | `outbound` | `inbound`: the inverter connects to this service. Applies after a restart |
+| `INBOUND_BIND_ADDRESS` / `INBOUND_PORT` | `0.0.0.0` / `8899` | Listener of the inbound mode; bind a LAN address and never expose it to the internet ([Network and TLS](network.md#inbound-listener)) |
+| `INBOUND_ALLOWED_PEERS` | empty | Networks (CIDR) allowed to connect; required in inbound mode |
+| `INBOUND_PUSH_MODE` | `receive_only` | `receive_only` sends nothing; `registered_push` registers periodic reads |
+| `INBOUND_PAS_PERIOD_WRITE` | `false` | Allow the `pas.period` write with `registered_push` |
+| `INBOUND_CAPTURE_ENABLED` | `false` | Bounded diagnostic capture and probe |
+| `EVENT_EXPORT_ENABLED` / `EVENT_SPOOL_ENABLED` | `false` / `false` | Event stream into the live table, optionally with a durable spool ([Push export](export.md#event-export)) |
+| `HISTORY_SYNC_ENABLED` | `false` | Native logger history into a separate dataset ([Push export](export.md#history-dataset)) |
+| `HISTORY_RETENTION_DAYS` | `0` | TTL of the history dataset, `0` keeps everything |
+| `INFLUXDB_HISTORY_BUCKET` / `INFLUXDB_HISTORY_SHARED_BUCKET` | unset / `false` | History bucket and the consent to share the live bucket |
+| `HISTORY_LEDGER_DB_PATH` | `<project>/data/rct-history.db` | Coverage ledger and hardware-gate store |
+
+In inbound mode `ENABLE_WRITE_SUPPORT` is forced off with a warning.
+
 **Breaking change:** `DISPATCH_SOC_STRATEGY_EXTERNAL_CODE`, `DISPATCH_BATTERY_DISCHARGE_POSITIVE`
 and `DISPATCH_GRID_IMPORT_POSITIVE` are no longer environment variables. They are fields of a
 persisted per-device capability record, set through the admin dispatch API after hardware

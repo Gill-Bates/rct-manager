@@ -1,4 +1,8 @@
 ## [1.2.3] - 2026-xx-xx
+- `New` Optional inbound mode (`TRANSPORT_MODE=inbound`): the inverter connects to the service on port 8899, telemetry it pushes is received without sending anything (`receive_only`), and an optional registered push mode registers periodic reads. Every behaviour that depends on the inverter's channel is unverified on hardware and gated by operator-set hardware gates; keep the port off the internet.
+- `New` Optional event export streams every received sample with its own timestamp into the live table, with an optional durable spool; the at-least-once guarantee applies only to spooled events.
+- `New` Optional history synchronisation copies the native logger series into a separate dataset with a coverage ledger, retention handling, audits and an admin **History** table.
+- `New` The admin dashboard shows an **Inbound Gateway** card; device hosts are labelled **Source IP address** in inbound mode.
 - `Security` The published image is rescanned weekly for known vulnerabilities, and the release and CI gates now lint the container entrypoint and build scripts with ShellCheck.
 - `Fix` The charging plan header no longer shows a separate preview note; the Dry-Run state stays visible in the card title.
 - `Fix` Updated the Markdown renderer dependency to 3.11.3.

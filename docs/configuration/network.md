@@ -40,6 +40,22 @@ health check's `BIND_PORT` stay unchanged, so the container reports unhealthy an
 stops reaching the service until environment, compose value and mapping match the new port. The GUI
 warns before applying the change.
 
+## Inbound listener
+
+With `TRANSPORT_MODE=inbound` the service listens on `INBOUND_BIND_ADDRESS:INBOUND_PORT` (default
+`0.0.0.0:8899`) for the inverter, which connects outbound. The inverter host entry becomes the expected
+source IP of the inverter.
+
+!!! danger
+    Never expose this port unprotected to the public internet. It speaks an unauthenticated binary
+    protocol. Bind a LAN address, reach it only over the LAN or a VPN, and add a firewall rule that
+    allows only the inverter address to connect. `INBOUND_ALLOWED_PEERS` closes other peers without a
+    byte but does not replace the firewall. NAT between inverter and service hides the real peer and
+    is not supported with several inverters.
+
+In a container publish the port on the LAN address only, for example `192.168.1.10:8899:8899`; the
+default compose file publishes nothing for it. See [Inbound Push Gateway](../architecture/inbound-gateway.md).
+
 ## Behind a reverse proxy
 
 The GUI option **Behind reverse proxy** confirms a TLS-terminating proxy in front of the service and
