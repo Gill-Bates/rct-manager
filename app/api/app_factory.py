@@ -2225,9 +2225,10 @@ def create_app(
     selected_writes = selected_exposed = bootstrap_password = None
     if admin_store is not None:
         bootstrap_password = admin_store.initialize()
-        # initialize() returns the generated password only on the first bootstrap, where it has just
-        # committed the admin row. The server prints it to the console once it is listening; on a
-        # normal restart initialize() returns None and no password is shown.
+        if bootstrap_password is None:
+            # A generated password nobody changed yet is replaced on every start, so a missed
+            # console line is never final; once changed, a restart shows no password.
+            bootstrap_password = admin_store.reissue_bootstrap_password()
         overrides = admin_store.get("operator_settings")
         if overrides is None:
             overrides = _settings_persisted(settings)

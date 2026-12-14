@@ -1244,6 +1244,26 @@ class AdminStore:
             db.execute("DELETE FROM sessions")
         return True
 
+    def reissue_bootstrap_password(self) -> str | None:
+        """Replace the generated password while the admin has not changed it; ``None`` once changed."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT encrypted FROM admin_user WHERE username='admin'"
+            ).fetchone()
+            if row is None:
+                return None
+            record = self._decode("admin", row["encrypted"])
+            if not record.get("must_change"):
+                return None
+            password = _bootstrap_password()
+            updated = {**record, "password_hash": _PASSWORDS.hash(password), "must_change": True}
+            db.execute(
+                "UPDATE admin_user SET encrypted=? WHERE username='admin'",
+                (self._encode("admin", updated),),
+            )
+            db.execute("DELETE FROM sessions")
+        return password
     def password_change_pending(self) -> bool:
         """True while the admin still uses the generated bootstrap password."""
         with self.connect() as db:

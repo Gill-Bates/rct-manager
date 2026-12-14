@@ -9,9 +9,10 @@ business API access stays denied until the admin creates one in the GUI.
 
 The root page redirects to login. The first start generates a one-time password for `admin`
 (8 characters, exactly one special character) and prints it in clear text in the boxed
-`FIRST START` block on stdout, so it can be copied from the console. It appears only on this
-initial bootstrap, never on later restarts; if missed, reset the admin account (there is no file
-to read it from). Console output is persisted and centrally collected (systemd, Docker,
+`FIRST START` block on stdout, so it can be copied from the console. As long as the password has
+not been changed, every start replaces it with a new one and prints that one; the previous one
+stops working. Restart the container to get a new password. After the first password change,
+no start prints a password. Console output is persisted and centrally collected (systemd, Docker,
 Kubernetes), so the password may remain in log history, a deliberately accepted tradeoff.
 
 The first login permits only password change (at least 8 characters) and logout. Admin sessions

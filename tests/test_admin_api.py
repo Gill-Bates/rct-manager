@@ -114,6 +114,19 @@ async def test_admin_first_login_change_and_pat(tmp_path):
     assert restarted.state.admin_desired_settings.influxdb_token.get_secret_value() == "private-influx-token"
 
 
+def test_unchanged_bootstrap_password_is_reissued_on_restart_until_it_is_changed(tmp_path):
+    settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
+    first = create_app(settings).state.first_start_password
+    second = create_app(settings).state.first_start_password
+    assert first and second and second != first
+    store = AdminStore(settings.admin_db_path, "s" * 48)
+    assert not store.verify_password("admin", first)
+    assert store.verify_password("admin", second)
+    assert store.change_password(second, "a much stronger password")
+    assert create_app(settings).state.first_start_password is None
+    assert store.verify_password("admin", "a much stronger password")
+
+
 @pytest.mark.asyncio
 async def test_live_charge_limit_freshness_persists_and_reaches_dispatch_config_after_restart(tmp_path):
     settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
