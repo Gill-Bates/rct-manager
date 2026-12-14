@@ -2,6 +2,7 @@
 // tests/e2e/admin-settings-form.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Settings page: card grid, live autosave, rejected autosave with revert, number field a11y, no restart notice.
 // Replaces admin_flow.mjs lines 1263-1339. Own gateway: the story changes docs_public and the log level.
 import { expect, test } from "./support/fixtures.mjs";

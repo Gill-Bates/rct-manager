@@ -2,6 +2,7 @@
 // tests/e2e/admin-tokens.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Personal access tokens: create, show once, use against the API, copy fallback inside the modal, revoke.
 // Replaces admin_flow.mjs lines 1193-1262. One story on its own gateway (the token exists between the steps).
 import { expect, test } from "./support/fixtures.mjs";

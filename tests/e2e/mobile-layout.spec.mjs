@@ -2,6 +2,7 @@
 // tests/e2e/mobile-layout.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Phone viewport: the Energy tabs stay on one swipeable row, the footer is one centred line and every
 // flow-graphic icon sits inside its own circle. Geometry is measured from the rendered boxes, so a
 // WebKit-only text-anchor/ligature misplacement fails here.

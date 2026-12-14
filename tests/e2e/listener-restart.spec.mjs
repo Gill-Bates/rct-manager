@@ -2,6 +2,7 @@
 // tests/e2e/listener-restart.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Background listener restart against the REAL entry point (`run.py serve --env-file`, no pre-bound
 // socket): the port is changed in the Settings UI, the service re-executes itself and the page follows
 // it to the new origin. Companion of tests/test_restart_integration.py. Replaces listener_restart.mjs.

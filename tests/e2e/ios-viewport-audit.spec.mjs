@@ -2,6 +2,7 @@
 // tests/e2e/ios-viewport-audit.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // The iOS failure classes headless WebKit does not show on its own, audited on every admin page across a
 // phone/tablet device matrix (ported from fetchly's and wirebuddy's ui-lint):
 //   - env(safe-area-inset-*) without viewport-fit=cover (every inset silently resolves to 0),

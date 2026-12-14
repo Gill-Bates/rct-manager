@@ -2,6 +2,7 @@
 // tests/e2e/support/dashboard.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Dashboard helpers shared by the admin-dashboard specs (state signals instead of fixed sleeps).
 import { expect } from "@playwright/test";
 /** A dashboard poll without waiting out the 10 s timer; the dashboard listens for visibilitychange. */

@@ -2,7 +2,7 @@
 // tests/e2e/admin-dashboard-flow.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
-// Dashboard values from the simulator cache and the per-card flow graphic. Replaces admin_flow.mjs
+
 // lines 158-263 and 345-360 (the stored-layout check of 265-285 belongs to admin-gridstack).
 import { expect, test } from "./support/fixtures.mjs";
 import { forcePoll, openDashboard, pollOnce } from "./support/dashboard.mjs";

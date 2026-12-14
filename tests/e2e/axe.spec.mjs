@@ -2,6 +2,7 @@
 // tests/e2e/axe.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Automated accessibility scan (axe-core via @axe-core/playwright, WCAG 2.x A/AA tags) of the login page
 // before authentication, the dashboard and the four Energy tabs. A page fails on any violation of impact
 // serious or critical; moderate and minor ones are attached to the test as JSON and listed in the

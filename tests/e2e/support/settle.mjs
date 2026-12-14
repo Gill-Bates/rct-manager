@@ -2,6 +2,7 @@
 // tests/e2e/support/settle.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // State-based replacements for the fixed sleeps of the former audit drivers ("let the layout settle").
 import { expect } from "@playwright/test";
 /** Resolve after two animation frames (a style change has been applied and laid out). */

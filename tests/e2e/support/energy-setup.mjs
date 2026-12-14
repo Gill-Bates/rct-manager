@@ -2,6 +2,7 @@
 // tests/e2e/support/energy-setup.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Operator-style API setup of the Energy page for the layout audits: approve the required write
 // registers and accept the hardware verification of the simulated inverter (the compact flow view and
 // the full controls only render for a hardware-verified device). Both calls are idempotent.

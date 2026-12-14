@@ -2,6 +2,7 @@
 // tests/e2e/admin-dashboard-polling.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Dashboard polling and failure handling: forced poll, collapsible card, toast de-duplication and
 // animation, 429 load shedding, offline banner, reconnect modal. Replaces admin_flow.mjs lines 752-958
 // (the CSP row 806 lives in admin-shell.spec.mjs). All faults are injected with route mocks in the page,

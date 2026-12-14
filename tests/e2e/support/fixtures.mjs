@@ -2,6 +2,7 @@
 // tests/e2e/support/fixtures.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Playwright fixtures of the browser E2E suite.
 //   gatewayMode  worker option: "default" | "energy" | "planning" (set per spec with test.use)
 //   gateway      worker fixture: isolated gateway + simulated inverter, started once per worker

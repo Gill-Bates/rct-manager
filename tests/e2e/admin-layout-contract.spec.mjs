@@ -2,6 +2,7 @@
 // tests/e2e/admin-layout-contract.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Layout contract of the admin pages: one card gap token, shared Prometheus/Inverters geometry, viewport
 // height behaviour and a mutation self-test of the gap measurement.
 // Replaces admin_flow.mjs lines 1030-1192. #main-content is zoomed (--content-zoom), so rect distances are

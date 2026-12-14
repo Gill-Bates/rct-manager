@@ -2,6 +2,7 @@
 // tests/e2e/live-resize.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // A viewport resize driven mid-session (no reload) must reflow the dashboard and the Energy page
 // without horizontal overflow and without tearing the layout down: the page is loaded once at desktop
 // width, then resized through tablet, phone and back. Replaces live_resize.mjs.

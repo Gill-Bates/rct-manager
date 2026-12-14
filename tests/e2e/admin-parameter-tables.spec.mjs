@@ -2,6 +2,7 @@
 // tests/e2e/admin-parameter-tables.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Writable (Inverters) and exposed (Prometheus) parameter tables: wording, page size, add, row menu, pager parity.
 // Replaces admin_flow.mjs lines 1621-1706. Own gateway: the tests grant and revoke write access.
 import { expect, test } from "./support/fixtures.mjs";

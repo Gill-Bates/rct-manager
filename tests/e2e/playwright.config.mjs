@@ -2,6 +2,7 @@
 // tests/e2e/playwright.config.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Playwright Test configuration of the browser E2E suite. Local runs go through the wrapper:
 //   tools/run-limited.sh npx playwright test --config tests/e2e/playwright.config.mjs --project chromium
 //

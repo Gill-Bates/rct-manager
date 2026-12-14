@@ -2,6 +2,7 @@
 // tests/e2e/admin-rate-limit.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Admin-session rate limit: several Energy-page tabs polling for 95 s stay below the limit (no 429);
 // a 700-request flood still answers 429 with Retry-After and the client is admitted again within one
 // window. Replaces admin_rate_limit.mjs. The flood uses the default limit of 600 requests per minute.

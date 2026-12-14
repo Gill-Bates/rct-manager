@@ -2,6 +2,7 @@
 // tests/e2e/admin-restart.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Settings and session persist across a gateway restart. Replaces admin_flow.mjs lines 2819-2830. The former
 // driver relied on the log level and the exposed-metric order set earlier in the same run; this spec sets both
 // itself. Own gateway: it restarts the server process on the same database and ports.

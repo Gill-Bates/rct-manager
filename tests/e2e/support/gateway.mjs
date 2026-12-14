@@ -2,6 +2,7 @@
 // tests/e2e/support/gateway.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Start and stop the isolated gateway (tests/e2e/run_server.py) and the simulated inverter
 // (tests/e2e/fake_inverter.py) for Playwright specs. Only processes started here are ever signalled.
 // Everything binds 127.0.0.1, uses free ports and a temporary database under the temp root; the

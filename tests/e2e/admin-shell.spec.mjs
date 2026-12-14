@@ -2,6 +2,7 @@
 // tests/e2e/admin-shell.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Shell of the admin GUI: security headers, per-page overflow, theme toggle and navbar.
 // Replaces admin_flow.mjs line 806 (CSP) and lines 959-1028 (layouts, theme, navbar).
 import { expect, test } from "./support/fixtures.mjs";

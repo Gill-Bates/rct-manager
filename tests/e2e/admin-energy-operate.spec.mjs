@@ -2,6 +2,7 @@
 // tests/e2e/admin-energy-operate.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Energy page of a hardware-verified inverter: lite flow, mode control (Off / Manual / External), commands,
 // PAT versus GUI access, Expert mode and power limits. Replaces admin_flow.mjs lines 2128-2360.
 // One story on an own energy gateway. The former driver relied on the setup story having recorded Off;

@@ -2,6 +2,7 @@
 // tests/e2e/contrast.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // WCAG contrast of the Energy tab links and the Expert mode switch, measured in a REAL browser from
 // getComputedStyle in whichever theme the project selects (@theme-matrix). The admin.css tokens are only
 // trusted once a rendered page proves their ratios. Targets (WCAG 2.2): tab-link text 1.4.3 >= 4.5:1;

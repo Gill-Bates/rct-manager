@@ -2,6 +2,7 @@
 // tests/e2e/support/energy-mocks.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Route mocks of the Energy page specs (former admin_flow.mjs section 6e). The data is stubbed so the
 // specs exercise the shipped rendering only.
 const reading = (value) => ({ value, age_seconds: 1, stale: false });

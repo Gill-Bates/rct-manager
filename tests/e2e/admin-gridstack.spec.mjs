@@ -2,6 +2,7 @@
 // tests/e2e/admin-gridstack.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // GridStack dashboard layout: an overlapping stored layout reloads with the tiles in place; edit mode saves on
 // Done, discards on Escape, loads in a fresh context and resets. Replaces admin_flow.mjs lines 265-285 and
 // 2694-2817. Own gateway: the story writes the dashboard layout.

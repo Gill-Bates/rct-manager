@@ -2,6 +2,7 @@
 // tests/e2e/admin-dashboard-towers.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Device card content: inverter image, battery slice stacks, status badges, per-tower subcards and the
 // module-count rendering contract. Replaces admin_flow.mjs lines 286-343, 362-532 and 534-646.
 // The simulator reports two battery towers (5 and 4 modules) with different SoC and status values.

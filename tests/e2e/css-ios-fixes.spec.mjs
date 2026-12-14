@@ -2,6 +2,7 @@
 // tests/e2e/css-ios-fixes.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Browser verification of the four CSS/iOS review fixes: footer safe-area reserve, TSDB mobile-first
 // restructure, no overlap at 38rem, shared plan-chart tokens. The real admin GUI is driven and computed
 // styles and geometry are read back. Matrix: RCT_E2E_VIEWPORT_WIDTH (default 1280), RCT_E2E_VIEWPORT_HEIGHT

@@ -2,6 +2,7 @@
 // tests/e2e/admin-prometheus.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Prometheus page: exposed metrics editor (remove, add, keyboard sort, drag and drop, persistence).
 // Replaces admin_flow.mjs lines 1340-1387 and 1913-1949 (master toggle). Own gateway: the story rewrites the exposed list.
 import { expect, test } from "./support/fixtures.mjs";

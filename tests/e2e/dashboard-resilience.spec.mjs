@@ -2,6 +2,7 @@
 // tests/e2e/dashboard-resilience.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // A failed, empty or "connecting" poll must not rebuild or shrink the Overview. Values stay until they
 // are older than the next expected poll, then read n/a; the layout never changes.
 // Replaces dashboard_resilience.mjs. Every test starts from the full simulator dashboard.

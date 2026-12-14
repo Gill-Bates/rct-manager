@@ -2,6 +2,7 @@
 // tests/e2e/support/fresh.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Isolated gateway for a stateful spec file (tokens, settings, write grants, restarts). The shared worker
 // `gateway` fixture is reused by other spec files of the same worker, so a spec that changes server state
 // starts its own gateway (own temp database and simulator) in beforeAll and stops it in afterAll.

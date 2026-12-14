@@ -2,6 +2,7 @@
 // tests/e2e/admin-energy-plan.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Energy page planning tabs: visibility over the Energy Manager mode matrix, the charging-plan chart, header,
 // KPIs and the pending-plan polling. Replaces admin_flow.mjs lines 2360-2623. All plan data is stubbed.
 // Own energy gateway with the required write registers approved and the hardware verified (the compact

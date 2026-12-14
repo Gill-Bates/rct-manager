@@ -2,6 +2,7 @@
 // tests/e2e/tsdb-console-ui.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // The four Status & Log console UX changes (full timestamp, per-level colours, terminal look,
 // viewport-height growth) plus the QuestDB Apply bar overlap guard. The real admin GUI is driven; the
 // real events.on('tsdb.log') -> appendTsdbConsoleLine render path is fed through a mocked SSE stream, and

@@ -2,6 +2,7 @@
 // tests/e2e/admin-energy-charts.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Energy page charts: household consumption (legend, loading, empty history), spot market and weather
 // previews, and the page health at 390 px. Replaces admin_flow.mjs lines 2625-2692. All data is stubbed.
 // Own energy gateway with the required write registers approved and the hardware verified.

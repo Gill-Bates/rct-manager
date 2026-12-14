@@ -2,6 +2,7 @@
 // tests/e2e/admin-inverters-modal.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Inverter editor modal on the dashboard: structure, inline validation, add, server refusals, double submit,
 // delete with confirmation, modal geometry and focus.
 // Replaces admin_flow.mjs lines 1388-1626. One serial story on its own gateway: the inverter list carries

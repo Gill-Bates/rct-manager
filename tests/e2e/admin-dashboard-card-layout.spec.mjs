@@ -2,6 +2,7 @@
 // tests/e2e/admin-dashboard-card-layout.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Dashboard card layout at narrow widths and the serial number line of the device header.
 // Replaces admin_flow.mjs lines 648-750 (reflow, stacked subcards, footer clearance, serial number).
 import { expect, test } from "./support/fixtures.mjs";

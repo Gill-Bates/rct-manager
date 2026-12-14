@@ -2,6 +2,7 @@
 // tests/e2e/support/problems.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Console/page-error collector shared by the ported drivers. WebKit-only environment noise (also seen
 // on /login) is filtered exactly as in the former drivers; everything else is kept.
 const WEBKIT_NOISE = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline'|\/health due to access control checks|Blocked by Web Inspector|\/admin\/api\/energy\/[\w\/-]+ due to access control checks\.$/;

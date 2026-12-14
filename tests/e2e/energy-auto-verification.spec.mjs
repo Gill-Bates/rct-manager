@@ -2,6 +2,7 @@
 // tests/e2e/energy-auto-verification.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Visible contract of the automatic hardware verification (commit b5d1742): the setup step is
 // status-only, names the automatic check and offers no start action, dialog or stepper. Replaces the
 // retired assistant_intro.mjs, which tested the removed guided dialog (no spinner or reduced-motion

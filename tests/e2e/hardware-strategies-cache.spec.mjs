@@ -2,6 +2,7 @@
 // tests/e2e/hardware-strategies-cache.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Cache-only contract of /admin/api/energy/hardware-strategies (no stub): the endpoint is served from
 // the gateway's in-memory metric cache and never starts inverter I/O on a page load, so repeated polls
 // over ~16 s answer 200 with a well-formed device entry (device_id, boolean stale flag), never a crash

@@ -2,6 +2,7 @@
 // tests/e2e/plan-chart-cases.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Three Charging-plan chart behaviours that the admin flow does not cover on their own: the plan chart
 // renders as a real Chart.js instance; a 25-hour DST fall-back day (Europe/Berlin, 2026-10-25) renders
 // without a collapsing or overflowing time axis; the null/NaN tooltip filter shows no tooltip for a slot

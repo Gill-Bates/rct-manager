@@ -2,6 +2,7 @@
 // tests/e2e/admin-energy-setup.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // Energy page before any hardware verification: SOC strategy labels, the guided setup checklist, the
 // pending Manual mode and the Expert-only verification form. Replaces admin_flow.mjs lines 1951-2127.
 // One story on an own energy gateway (the device ships unverified and the story verifies it at the end).

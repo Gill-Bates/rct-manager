@@ -2,6 +2,7 @@
 // tests/e2e/spot-weather-tabs.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // The planning tabs follow the inverter mode, and the Spot Market and Weather tabs of the Energy page
 // render their real content (settings form, preview region, status) without console or page errors.
 // The day-ahead prices and the Open-Meteo forecast come from external providers; this environment has

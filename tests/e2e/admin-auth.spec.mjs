@@ -2,6 +2,7 @@
 // tests/e2e/admin-auth.spec.mjs
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 // First login of a fresh gateway: one-time password in the start banner, redirect to /login, forced
 // password change, one-time usage notice. Replaces admin_flow.mjs lines 113-114 and 139-156.
 // The tests form one story on their own gateway (not the worker gateway): the first password can be
