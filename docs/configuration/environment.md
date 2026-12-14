@@ -36,7 +36,7 @@ Optional and off by default. The Inbound Push Gateway has no variables: enable i
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EVENT_EXPORT_ENABLED` / `EVENT_SPOOL_ENABLED` | `false` / `false` | Event stream into the live table, optionally with a durable spool ([Push export](export.md#event-export)) |
+| `EVENT_EXPORT_ENABLED` / `EVENT_SPOOL_ENABLED` | `false` / `false` | Event stream into the live table, optionally with a durable spool ([Push export](export.md#event-export)); implied and always on in inbound mode, which needs `DB_TYPE` |
 | `HISTORY_SYNC_ENABLED` | `false` | Native logger history into a separate dataset ([Push export](export.md#history-dataset)) |
 | `HISTORY_RETENTION_DAYS` | `0` | TTL of the history dataset, `0` keeps everything |
 | `INFLUXDB_HISTORY_BUCKET` / `INFLUXDB_HISTORY_SHARED_BUCKET` | unset / `false` | History bucket and the consent to share the live bucket |
