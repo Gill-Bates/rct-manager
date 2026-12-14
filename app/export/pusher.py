@@ -40,9 +40,10 @@ def _backoff(interval: float, failures: int) -> float:
 
 
 class PushError(Exception):
-    def __init__(self, message: str, *, retryable: bool = True) -> None:
+    def __init__(self, message: str, *, retryable: bool = True, auth: bool = False) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.auth = auth
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +121,7 @@ def _request(target: Target, path: str, data: bytes | None) -> bytes:
         detail = exc.read(_BODY_LIMIT).decode("utf-8", "replace").strip()
         if exc.code in (401, 403):
             raise PushError(
-                f"authentication failed (HTTP {exc.code})", retryable=False
+                f"authentication failed (HTTP {exc.code})", retryable=False, auth=True
             ) from None
         # 4xx other than throttling means the batch itself is bad; resending would not help
         raise PushError(
@@ -132,6 +133,15 @@ def _request(target: Target, path: str, data: bytes | None) -> bytes:
         raise PushError(
             f"connection failed: {type(reason).__name__}: {reason}"
         ) from None
+
+
+def measurement_name(settings: Settings) -> str:
+    """Measurement of the snapshot and event lines for the configured backend."""
+    return (
+        settings.influxdb_measurement_name
+        if settings.db_type is DbType.INFLUXDB_V2
+        else settings.questdb_measurement_name
+    )
 
 
 def write(target: Target, body: str) -> None:
@@ -181,12 +191,7 @@ class PushExporter:
 
     @property
     def measurement(self) -> str:
-        s = self._settings
-        return (
-            s.influxdb_measurement_name
-            if s.db_type is DbType.INFLUXDB_V2
-            else s.questdb_measurement_name
-        )
+        return measurement_name(self._settings)
 
     def _push_lines(self, lines: list[str]) -> None:
         """Blocking I/O only; runs in a worker thread with already built, immutable lines."""

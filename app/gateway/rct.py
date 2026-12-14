@@ -32,6 +32,7 @@ from app.errors import (
     DeviceTimeout,
     DeviceUnreachable,
     FreshNotAvailable,
+    InboundSendRefused,
     ProtocolError,
     QueueFullError,
     QueueTimeout,
@@ -63,7 +64,7 @@ from app.protocol.timeseries import TimeSeriesPoint, decode_timeseries
 from app.protocol.types import Command, DataType, FrameKind
 from app.protocol.values import ScalarValue, decode_string, decode_value, encode_value
 from app.scheduling.budget import BudgetHandle
-from app.scheduling.heartbeat import Heartbeat
+from app.scheduling.heartbeat import Heartbeat, LivenessSource
 from app.scheduling.periodic import (
     FRESH_WINDOW_FACTOR,
     REFRESH_AFTER_FACTOR,
@@ -166,7 +167,11 @@ class RctGateway:
         slave_stable_reads: int = 3,
         slave_max_reads: int = 40,
         sample_sink: MetricSampleSink | None = None,
+        inbound: bool = False,
+        inbound_liveness_seconds: float = 90.0,
     ) -> None:
+        self._inbound = inbound
+        self._inbound_liveness = inbound_liveness_seconds
         self._catalog = catalog
         self._cache = cache
         self._clock = clock
@@ -773,6 +778,8 @@ class RctGateway:
         binding = self._device(device_id)
         entry = self._metric(name)
         key = (device_id, name)
+        if self._inbound:
+            return self._read_cached_only(binding, entry, key)
         if not fresh:
             cached = self._cache.get(key)
             if (
@@ -819,6 +826,17 @@ class RctGateway:
             return self._from_cache(
                 entry, key, cached, reason, "cached" if fresh else None
             )
+
+    def _read_cached_only(
+        self, binding: DeviceBinding, entry: RegistryEntry, key: tuple[str, str]
+    ) -> MetricReading:
+        """Inbound mode answers reads from pushed values only; nothing is sent to the inverter."""
+        cached = self._cache.get(key)
+        if cached is None or self._classify(key, cached) is CacheFreshness.EXPIRED:
+            binding.cache_misses += 1
+            raise InboundSendRefused(name=entry.name)
+        binding.cache_hits += 1
+        return self._from_cache(entry, key, cached, None, None)
 
     async def read_system(self, device_id: str, name: str) -> MetricReading:
         """Uncached, budget-exempt read that preserves the concrete device error (REQ-084)."""
@@ -1101,6 +1119,8 @@ class RctGateway:
     ) -> WriteOutcome:
         binding = self._device(device_id)
         entry = self._metric(name)
+        if self._inbound:
+            raise InboundSendRefused(name=name)
         self._allowlist.check(
             name, value, action=False
         )  # before the serializer is touched
@@ -1126,6 +1146,8 @@ class RctGateway:
     ) -> ActionOutcome:
         binding = self._device(device_id)
         entry = self._metric(name)
+        if self._inbound:
+            raise InboundSendRefused(name=name)
         self._allowlist.check(name, value, action=True)
         payload = self._encode(entry, value)
         log.warning(
@@ -1330,8 +1352,19 @@ class RctGateway:
         counters = binding.endpoint.counters_for(binding.entry.key)
         heartbeat = binding.heartbeat
         failures = heartbeat.consecutive_failures if heartbeat else 0
+        inbound_alive = False
         if binding.endpoint.maintenance():
             state = DeviceState.MAINTENANCE
+        elif self._inbound:
+            # No heartbeat read exists in inbound mode: liveness is the age of the last received frame.
+            last_frame = binding.endpoint.counters.last_frame_at
+            if last_frame is None:
+                state = DeviceState.STARTING
+            elif (self._clock.now() - last_frame).total_seconds() > self._inbound_liveness:
+                state = DeviceState.UNREACHABLE
+            else:
+                state = DeviceState.OK
+                inbound_alive = True
         elif heartbeat is None or (heartbeat.liveness_source is None and failures == 0):
             state = DeviceState.STARTING
         elif heartbeat.unreachable:
@@ -1348,6 +1381,9 @@ class RctGateway:
             >= self._foreign_threshold
         )
         source = heartbeat.liveness_source if heartbeat else None
+        if self._inbound:
+            failures = 0
+            source = LivenessSource.PERIODIC if inbound_alive else None
         return DeviceStatus(
             device_id,
             state,

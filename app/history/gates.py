@@ -6,6 +6,7 @@
 
 """Hardware Go/No-Go gates (G1..G4) persisted in the history ledger."""
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,6 +36,38 @@ FEATURE_GATES: dict[str, frozenset[GateId]] = {
     "registered_push": frozenset({GateId.G1, GateId.G4}),
     "history_sync": frozenset({GateId.G1, GateId.G3}),
 }
+
+
+class ProbeOutcome(StrEnum):
+    RESPONSE = "response"
+    TIMEOUT = "timeout"
+    REFUSED = "refused"
+    ERROR = "error"
+
+
+# Probe rows kept per gate; older ones are dropped on insert.
+PROBE_HISTORY_LIMIT = 20
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeRecord:
+    """One diagnostic probe: its request, response or timeout and the capture excerpt."""
+
+    gate: GateId
+    kind: str
+    device_id: str
+    endpoint_id: str
+    epoch: int
+    requested_at: datetime
+    operator: str
+    outcome: ProbeOutcome
+    request_hex: str | None = None
+    response_hex: str | None = None
+    object_matches: bool | None = None
+    echo_matches: bool | None = None
+    error_code: str | None = None
+    capture: dict[str, object] | None = None
+    id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +120,71 @@ class GateStore:
                 (state.value, found_at, operator, capture_ref, firmware, gate.value),
             )
         return self.get(gate)
+
+    def record_probe(self, record: ProbeRecord) -> int:
+        """Store a probe exchange with the gate report; the gate state is never changed."""
+        with self._ledger.connect() as db:
+            cursor = db.execute(
+                "INSERT INTO gate_probes (gate, kind, device_id, endpoint_id, epoch, requested_at, operator, "
+                "outcome, request_hex, response_hex, object_matches, echo_matches, error_code, capture) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    record.gate.value,
+                    record.kind,
+                    record.device_id,
+                    record.endpoint_id,
+                    record.epoch,
+                    record.requested_at.astimezone(UTC).isoformat(),
+                    record.operator,
+                    record.outcome.value,
+                    record.request_hex,
+                    record.response_hex,
+                    _flag(record.object_matches),
+                    _flag(record.echo_matches),
+                    record.error_code,
+                    json.dumps(record.capture) if record.capture is not None else None,
+                ),
+            )
+            probe_id = int(cursor.lastrowid or 0)
+            db.execute(
+                "DELETE FROM gate_probes WHERE gate = ? AND id NOT IN "
+                "(SELECT id FROM gate_probes WHERE gate = ? ORDER BY id DESC LIMIT ?)",
+                (record.gate.value, record.gate.value, PROBE_HISTORY_LIMIT),
+            )
+        return probe_id
+
+    def probes(self, gate: GateId | None = None) -> list[ProbeRecord]:
+        """Stored probes, newest first."""
+        query, args = "SELECT * FROM gate_probes", ()
+        if gate is not None:
+            query, args = query + " WHERE gate = ?", (gate.value,)
+        with self._ledger.connect() as db:
+            rows = db.execute(query + " ORDER BY id DESC", args).fetchall()
+        return [_probe(row) for row in rows]
+
+
+def _flag(value: bool | None) -> int | None:
+    return None if value is None else int(value)
+
+
+def _probe(row: sqlite3.Row) -> ProbeRecord:
+    return ProbeRecord(
+        id=row["id"],
+        gate=GateId(row["gate"]),
+        kind=row["kind"],
+        device_id=row["device_id"],
+        endpoint_id=row["endpoint_id"],
+        epoch=row["epoch"],
+        requested_at=datetime.fromisoformat(row["requested_at"]),
+        operator=row["operator"],
+        outcome=ProbeOutcome(row["outcome"]),
+        request_hex=row["request_hex"],
+        response_hex=row["response_hex"],
+        object_matches=None if row["object_matches"] is None else bool(row["object_matches"]),
+        echo_matches=None if row["echo_matches"] is None else bool(row["echo_matches"]),
+        error_code=row["error_code"],
+        capture=json.loads(row["capture"]) if row["capture"] else None,
+    )
 
 
 def _report(row: sqlite3.Row) -> GateReport:

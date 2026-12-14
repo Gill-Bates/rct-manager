@@ -7,6 +7,7 @@
 """Incremental frame extraction from a TCP byte stream. Stateful, I/O-free."""
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.errors import ProtocolError
@@ -64,8 +65,14 @@ class _Resync(Exception):
 class StreamParser:
     """Reassembles frames across reads and resynchronizes after line noise."""
 
-    def __init__(self, *, max_frame_bytes: int = 4096) -> None:
+    def __init__(
+        self,
+        *,
+        max_frame_bytes: int = 4096,
+        on_discard: Callable[[bytes], None] | None = None,
+    ) -> None:
         self._max = max_frame_bytes
+        self._on_discard = on_discard
         self._buf = bytearray()
         self._stats = ParseStats()
         self._tail = b""
@@ -142,6 +149,8 @@ class StreamParser:
 
     def _discard(self, count: int) -> None:
         if count > 0:
+            if self._on_discard is not None:
+                self._on_discard(bytes(self._buf[:count]))
             self._stats.discarded_bytes += count
             del self._buf[:count]
             self._consumed += count

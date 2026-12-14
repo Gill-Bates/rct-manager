@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from app.clock import Clock
 from app.config import DeviceKey, EndpointKey, TransportMode
@@ -34,6 +35,9 @@ from app.transport.receiver import ArrivalLedger, Receiver, ReceiverExit
 from app.transport.send_gate import SendGate
 from app.transport.send_policy import SendPolicy
 from app.transport.types import SendOutcome, TransactionRequest, TransactionResult
+
+if TYPE_CHECKING:
+    from app.transport.capture import CaptureRecorder, SessionCapture
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +120,7 @@ class TransportEndpoint:
         connector: Connector | None = None,
         on_value: Callable[[Frame, FrameKind], None] | None = None,
         send_policy: SendPolicy | None = None,
+        capture: "CaptureRecorder | None" = None,
     ) -> None:
         self.endpoint_id = endpoint_id
         self._key = key
@@ -129,6 +134,8 @@ class TransportEndpoint:
             self._connector = _no_dial
         self._policy = send_policy or SendPolicy(config.mode)
         self.peer: str | None = None
+        self._capture = capture
+        self._capture_session: SessionCapture | None = None
         self.last_close_reason: str | None = None
         self._idle_task: asyncio.Task[None] | None = None
         self.counters = EndpointCounters()
@@ -161,6 +168,14 @@ class TransportEndpoint:
             return EndpointState.LOCKED
         connected = self._writer is not None and not self._writer.is_closing()
         return EndpointState.CONNECTED if connected else EndpointState.DISCONNECTED
+
+    @property
+    def inbound(self) -> bool:
+        return self._cfg.mode is TransportMode.INBOUND
+
+    @property
+    def has_session(self) -> bool:
+        return self._writer is not None and not self._writer.is_closing()
 
     @property
     def connection_epoch(self) -> int:
@@ -242,6 +257,7 @@ class TransportEndpoint:
         writer, self._writer = self._writer, None
         self._fail_pending(DeviceUnreachable("connection_closed"))
         if writer is not None:
+            self._end_capture("connection_closed")
             transport = getattr(writer, "transport", None)
             if transport is not None:
                 transport.abort()
@@ -301,7 +317,14 @@ class TransportEndpoint:
             raise
         self._writer = writer
         self._epoch += 1
-        parser = StreamParser(max_frame_bytes=self._cfg.max_frame_bytes)
+        capture_session = None
+        if self._capture is not None and self.peer is not None:
+            capture_session = self._capture.session_started(self.endpoint_id, self.peer, self._epoch)
+        self._capture_session = capture_session
+        parser = StreamParser(
+            max_frame_bytes=self._cfg.max_frame_bytes,
+            on_discard=capture_session.run if capture_session is not None else None,
+        )
         self._parser = parser
         self._read_timeouts_in_a_row = 0
         receiver = Receiver(
@@ -315,10 +338,16 @@ class TransportEndpoint:
             unexpected_window_seconds=self._cfg.unexpected_frame_window_seconds,
             on_bootloader=self._on_bootloader,
             crc_log=self._crc_log,
+            capture=capture_session,
         )
         self._receiver_task = asyncio.create_task(self._receive(receiver, reader, writer, ledger))
         if self._cfg.mode is TransportMode.INBOUND:
             self._idle_task = asyncio.create_task(self._watch_idle(ledger, writer))
+
+    def _end_capture(self, reason: str) -> None:
+        session, self._capture_session = self._capture_session, None
+        if session is not None:
+            session.end(reason)
 
     async def _watch_idle(self, ledger: ArrivalLedger, writer: asyncio.StreamWriter) -> None:
         idle = self._cfg.idle_timeout_seconds
@@ -385,6 +414,7 @@ class TransportEndpoint:
         writer, self._writer = self._writer, None
         if writer is not None:
             self.last_close_reason = error.code
+            self._end_capture(error.code)
         idle = self._idle_task
         if idle is not None and idle is not asyncio.current_task():
             self._idle_task = None
@@ -495,6 +525,8 @@ class TransportEndpoint:
         future: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
 
         def on_commit(_sent_at: datetime, sent_monotonic: float) -> None:
+            if self._capture_session is not None:
+                self._capture_session.frame(frame, sent=True)
             self._demux.pending = PendingTransaction(frame.object_id, frame.plant_address, sent_monotonic, future)
 
         def precheck() -> Exception | None:

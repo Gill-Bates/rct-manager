@@ -33,6 +33,25 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         ) STRICT""",
         "INSERT INTO gates (gate, state) VALUES ('G1', 'open'), ('G2', 'open'), ('G3', 'open'), ('G4', 'open')",
     ),
+    (
+        """CREATE TABLE gate_probes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gate TEXT NOT NULL REFERENCES gates (gate),
+            kind TEXT NOT NULL CHECK (kind IN ('serial', 'logger')),
+            device_id TEXT NOT NULL,
+            endpoint_id TEXT NOT NULL,
+            epoch INTEGER NOT NULL,
+            requested_at TEXT NOT NULL,
+            operator TEXT NOT NULL,
+            outcome TEXT NOT NULL CHECK (outcome IN ('response', 'timeout', 'refused', 'error')),
+            request_hex TEXT,
+            response_hex TEXT,
+            object_matches INTEGER,
+            echo_matches INTEGER,
+            error_code TEXT,
+            capture TEXT
+        ) STRICT""",
+    ),
 )
 
 

@@ -61,12 +61,19 @@ class ShutdownCoordinator:
         self.aborted_transactions = 0
         self.deregistered = 0
         self._restore_dispatch: Callable[[], Awaitable[None]] | None = None
+        self._stop_listener: Callable[[], None] | None = None
 
     def set_dispatch_restore(self, restore: Callable[[], Awaitable[None]]) -> None:
         """Install the battery restore hook before shutdown begins."""
         if self.plan is not None:
             raise RuntimeError("shutdown already started")
         self._restore_dispatch = restore
+
+    def set_listener_stop(self, stop: Callable[[], None]) -> None:
+        """Install the hook that stops the inbound listener accepting; it runs first."""
+        if self.plan is not None:
+            raise RuntimeError("shutdown already started")
+        self._stop_listener = stop
 
     async def _within(self, awaitable: Awaitable[object], deadline: float) -> bool:
         """Run until done or the monotonic deadline; the clock port keeps this testable."""
@@ -112,6 +119,8 @@ class ShutdownCoordinator:
         start = self._clock.monotonic()
         deadline = start + self._grace
         plan = self.plan = ShutdownPlan(self._clock.now(), deadline, deadline - self._reserve)
+        if self._stop_listener is not None:
+            self._stop_listener()  # no new session while the phases below run
 
         if self._restore_dispatch is not None:
             plan.phase = ShutdownPhase.RESTORE_DISPATCH

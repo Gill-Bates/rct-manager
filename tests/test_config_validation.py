@@ -35,7 +35,7 @@ from app.history.gates import (
     check_gate_dependencies,
     open_gate_store,
 )
-from app.history.ledger import LedgerDb
+from app.history.ledger import MIGRATIONS, LedgerDb
 from app.limits import MAX_POWER_W
 
 TOKEN = "t" * 40
@@ -536,6 +536,15 @@ def test_inbound_settings_are_read_from_the_environment(monkeypatch, tmp_path) -
     assert settings.history_ledger_db_path == tmp_path / "h.db"
 
 
+def test_inbound_mode_never_enables_write_support() -> None:
+    settings = Settings(
+        devices="wr1=10.0.0.5:8899",
+        transport_mode="inbound",
+        inbound_allowed_peers=["10.0.0.0/8"],
+        enable_write_support=True,
+    )
+    assert settings.enable_write_support is False
+    assert Settings(devices="wr1=10.0.0.5:8899", enable_write_support=True).enable_write_support
 def test_inbound_requires_allowed_peers() -> None:
     assert "INBOUND_ALLOWED_PEERS" in _fail_init(transport_mode="inbound")
 
@@ -665,7 +674,7 @@ def test_ledger_migration_is_idempotent_and_refuses_a_newer_file(tmp_path) -> No
     ledger.migrate()
     ledger.migrate()
     with ledger.connect() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         db.execute("PRAGMA user_version = 99")
     with pytest.raises(ValueError, match="newer than this build"):
         ledger.migrate()
@@ -750,3 +759,14 @@ def test_no_go_gates_do_not_affect_outbound_mode(gates) -> None:
         history_sync_enabled=True,
     )
     check_gate_dependencies(outbound, gates)
+
+
+def test_inbound_rejects_two_endpoints_on_one_host() -> None:
+    with pytest.raises(ValidationError) as info:
+        Settings(
+            _env_file=None,
+            transport_mode="inbound",
+            inbound_allowed_peers=["10.0.0.0/24"],
+            devices="a=10.0.0.5:8899,b=10.0.0.5:9000",
+        )
+    assert "share a host" in str(info.value)

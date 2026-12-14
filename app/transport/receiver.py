@@ -12,12 +12,16 @@ from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from app.protocol.stream import StreamParser
 from app.protocol.types import FrameKind
 from app.transport.counters import EndpointCounters
 from app.transport.demux import Demultiplexer
 from app.transport.noise import CrcLogRateLimiter, StreamNoiseMonitor
+
+if TYPE_CHECKING:
+    from app.transport.capture import SessionCapture
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +114,9 @@ class Receiver:
         on_bootloader: Callable[[], None],
         crc_log: CrcLogRateLimiter | None = None,
         chunk_size: int = 4096,
+        capture: "SessionCapture | None" = None,
     ) -> None:
+        self._capture = capture
         self._parser = parser
         self._demux = demux
         self._counters = counters
@@ -147,6 +153,8 @@ class Receiver:
             # Taken at the read boundary: good enough for noise rating and window bookkeeping,
             # which only need a coarse, monotonically advancing instant.
             now = self._monotonic()
+            if self._capture is not None:
+                self._capture.rx(data)
             frames = self._parser.feed_located(data)
             stats = self._parser.stats
             self._counters.discarded_bytes += stats.discarded_bytes - self._counted_discards
@@ -169,6 +177,8 @@ class Receiver:
                 self._on_bootloader()
             for frame, frame_end in frames:
                 self._counters.last_frame_at = self._now()
+                if self._capture is not None:
+                    self._capture.frame(frame, sent=False)
                 # Dated by its own last byte, so a batched or multi-read frame neither inherits
                 # nor lends an arrival time (Requirement 3.2-3.8, per frame).
                 received_monotonic = ledger.arrival_of(frame_end - 1)

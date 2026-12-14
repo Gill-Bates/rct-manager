@@ -768,10 +768,21 @@ class Settings(BaseSettings):
                         f"device {device.device_id!r}: host must be an IP address inside INBOUND_ALLOWED_PEERS "
                         "for TRANSPORT_MODE=inbound"
                     )
+            hosts = [key.host for key in self.endpoints]
+            if len(set(hosts)) != len(hosts):
+                raise ValueError(
+                    "TRANSPORT_MODE=inbound ignores the device port: devices that share "
+                    "a host must also share a port"
+                )
             if self.enable_automatic_dispatch:
                 raise ValueError(
                     "ENABLE_AUTOMATIC_DISPATCH must be false for TRANSPORT_MODE=inbound"
                 )
+            if self.enable_write_support:
+                _warn_once(
+                    "ENABLE_WRITE_SUPPORT is ignored for TRANSPORT_MODE=inbound: nothing is written to the inverter"
+                )
+                self.enable_write_support = False
         if (
             self.inbound_pas_period_write
             and self.inbound_push_mode is not InboundPushMode.REGISTERED_PUSH

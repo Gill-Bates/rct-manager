@@ -111,6 +111,7 @@ class MetricsExporter:
         if duplicates:
             raise ConfigError("invalid_metrics_exposed_names", detail=f"named more than once: {', '.join(duplicates)}")
         self._exposed = list(exposed)
+        self._exposed_set = frozenset(self._exposed)
         # StateSet: label -> codes sharing it (several codes may carry one label); order is stable.
         self._states: dict[str, dict[str, set[int]]] = {}
         for metric, labels in (enum_labels or {}).items():
@@ -124,6 +125,11 @@ class MetricsExporter:
     def set_exposed(self, names: list[str]) -> None:
         """Replace the exposed metric selection; the caller has validated the names."""
         self._exposed = list(names)
+        self._exposed_set = frozenset(self._exposed)
+
+    def event_series(self, metric: str) -> str | None:
+        """Prometheus name under which an exposed metric is exported as an event, else None."""
+        return self._names[metric] if metric in self._exposed_set else None
 
     def set_devices(self, views: Sequence[DeviceView]) -> None:
         """Replace the device views (live device-list reload); fold the outgoing totals forward."""
@@ -204,7 +210,10 @@ class MetricsExporter:
         self._service_families(family)
         self._device_families(family)
         self._transport_families(family)
-        self._value_families(family)
+        if self._service.events is None:  # event export carries the device values instead
+            self._value_families(family)
+        else:
+            self._event_families(family)
 
     def _service_families(self, family) -> None:
         hits = self._carry_cache_hits + sum(d.cache_hits() for d in self._devices)
@@ -239,6 +248,31 @@ class MetricsExporter:
                     "rct_export_last_success_timestamp_seconds", "gauge", "Unix time of the last successful push.",
                     [("rct_export_last_success_timestamp_seconds", "", self._service.export_last_success_unix)],
                 )
+
+    def _event_families(self, family) -> None:
+        events = self._service.events
+        family(
+            "rct_event_queue_length", "gauge", "Events waiting in the in-memory queue.",
+            [("rct_event_queue_length", "", events.queue_length)],
+        )  # fmt: skip
+        family(
+            "rct_event_dropped_total", "counter", "Events dropped by reason.",
+            [("rct_event_dropped_total", _labels(reason=reason), count) for reason, count in sorted(events.dropped.items())],
+        )  # fmt: skip
+        family(
+            "rct_event_export_pushes_total", "counter", "Event export attempts by result.",
+            [("rct_event_export_pushes_total", _labels(result="ok"), events.pushes_ok),
+             ("rct_event_export_pushes_total", _labels(result="error"), events.pushes_error)],
+        )  # fmt: skip
+        family(
+            "rct_event_exported_total", "counter", "Events confirmed written to the database.",
+            [("rct_event_exported_total", "", events.exported)],
+        )  # fmt: skip
+        family(
+            "rct_event_spool_events", "gauge", "Events by storage state: durably spooled or only in memory.",
+            [("rct_event_spool_events", _labels(state="spooled"), events.spooled),
+             ("rct_event_spool_events", _labels(state="pending_in_memory"), events.pending_in_memory)],
+        )  # fmt: skip
 
     def _device_families(self, family) -> None:
         name = "rct_device_request_duration_seconds"

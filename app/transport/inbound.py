@@ -23,7 +23,7 @@ from ipaddress import (
 
 from app.clock import Clock
 from app.errors import ConfigError, DeviceApiError
-from app.transport.endpoint import EndpointState, TransportEndpoint
+from app.transport.endpoint import TransportEndpoint
 
 log = logging.getLogger(__name__)
 
@@ -120,16 +120,12 @@ class SessionRegistry:
         return list({id(e): e for e in self._targets.values()}.values())
 
     def active_sessions(self) -> int:
-        return sum(
-            1
-            for endpoint in self._distinct_endpoints()
-            if endpoint.state is not EndpointState.DISCONNECTED
-        )
+        return sum(1 for endpoint in self._distinct_endpoints() if endpoint.has_session)
 
     def sessions(self) -> list[SessionInfo]:
         result: list[SessionInfo] = []
         for endpoint in self._distinct_endpoints():
-            if endpoint.state is EndpointState.DISCONNECTED or endpoint.peer is None:
+            if not endpoint.has_session or endpoint.peer is None:
                 continue
             result.append(
                 SessionInfo(
@@ -170,7 +166,7 @@ class SessionRegistry:
             self._abort(writer)
             self._reject(AcceptResult.REJECTED_PEER, peer)
             return AcceptResult.REJECTED_PEER
-        replaced = endpoint.state is not EndpointState.DISCONNECTED
+        replaced = endpoint.has_session
         if not replaced and self.active_sessions() >= self.session_limit:
             self._abort(writer)
             self._reject(AcceptResult.REJECTED_LIMIT, peer)
@@ -203,7 +199,7 @@ class SessionRegistry:
 
     @staticmethod
     def _abort(writer: asyncio.StreamWriter) -> None:
-        transport = writer.transport
+        transport = getattr(writer, "transport", None)
         if transport is not None:
             transport.abort()  # no FIN handshake, no byte written
         else:
@@ -243,6 +239,9 @@ class InboundListener:
 
     @property
     def bind(self) -> tuple[str, int]:
+        """Configured address and the port actually bound (differs only for port 0)."""
+        if self._server is not None and self._server.sockets:
+            return self._bind_address, self._server.sockets[0].getsockname()[1]
         return self._bind_address, self._port
 
     async def start(self) -> None:
@@ -274,13 +273,17 @@ class InboundListener:
             if task is not None:
                 self._handlers.discard(task)
 
-    async def close(self, grace_seconds: float) -> None:
-        """Stop listening, end every session and cancel pending accepts within the grace."""
-        server, self._server = self._server, None
-        if server is not None:
-            server.close()
+    def stop_accepting(self) -> None:
+        """Close the listening socket and cancel accepts in flight; sessions stay up."""
+        if self._server is not None:
+            self._server.close()
         for task in list(self._handlers):
             task.cancel()
+
+    async def close(self, grace_seconds: float) -> None:
+        """Stop listening, end every session and cancel pending accepts within the grace."""
+        self.stop_accepting()
+        server, self._server = self._server, None
         deadline = self._clock.monotonic() + grace_seconds
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._registry.close_sessions(), grace_seconds)

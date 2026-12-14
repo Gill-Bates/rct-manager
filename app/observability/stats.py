@@ -7,6 +7,10 @@
 """In-process statistics that the exporter only reads."""
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.export.events import EventStats
 
 DEFAULT_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 
@@ -40,3 +44,4 @@ class ServiceCounters:
     export_success: int = 0
     export_failures: int = 0
     export_last_success_unix: float | None = None
+    events: "EventStats | None" = None  # set only while EVENT_EXPORT_ENABLED
