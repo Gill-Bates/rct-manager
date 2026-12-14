@@ -98,7 +98,7 @@ not allow. The profile is derived from the settings and reported by `GET /admin/
 | Profile | Settings | Sends to the inverter | Allowed frame classes |
 | --- | --- | --- | --- |
 | `receive_only` | default | **No**, not a single byte | none |
-| `registered_push` | **Push mode** `registered_push` | yes | `READ_PERIODICALLY` registration once per session epoch (up to 64 objects), `pas.period` read; `pas.period` write only with `INBOUND_PAS_PERIOD_WRITE=true` |
+| `registered_push` | **Push mode** `registered_push` | yes | `READ_PERIODICALLY` registration once per session epoch (up to 64 objects), `pas.period` read; `pas.period` write only with **Write PAS period** enabled |
 | `history_queries_enabled` | `HISTORY_SYNC_ENABLED=true` | yes | one serial-number `READ` per session and logger queries (`WRITE` of a timestamp on the wire) |
 | `diagnostic_probe` | operator-triggered | yes, once per trigger | exactly one serial `READ` or one logger query |
 

@@ -1,5 +1,6 @@
 **/.env*
 **/settings.env
+**/compose-dev.yml
 
 # Repository and local tooling state
 .git/

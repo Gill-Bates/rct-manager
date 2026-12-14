@@ -619,12 +619,12 @@ def _build(
         {e.name: e.enum_labels for e in catalog.entries() if e.enum_labels},
         {e.name: metric_help(e) for e in numeric},
     )
-    if settings.event_export_enabled:
+    if settings.event_export_active:
         stats = EventStats.new()
         parts.event_queue = EventQueue(stats=stats)
         parts.event_sink = EventSink(parts.event_queue, parts.exporter.event_series)
         parts.service.events = stats
-        if settings.event_spool_enabled:
+        if settings.event_spool_active:
             parts.event_spool = EventSpool(spool_path(settings))
     coordinator = ShutdownCoordinator(
         clock,
@@ -2230,7 +2230,21 @@ def create_app(
             overrides = _settings_persisted(settings)
             admin_store.put("operator_settings", overrides)
         if overrides:
-            settings = Settings.model_validate({**settings.model_dump(), **overrides})
+            merged = {**settings.model_dump(), **overrides}
+            if (
+                TransportMode(merged.get("transport_mode", TransportMode.OUTBOUND))
+                is TransportMode.INBOUND
+                and merged.get("db_type") is None
+            ):
+                # A crash loop here would lock the operator out of the UI that could repair it.
+                log.error(
+                    "persisted transport_mode=inbound has no TSDB setting: starting in outbound mode, "
+                    "configure the TSDB on /ui/tsdb before switching the gateway on"
+                )
+                overrides = {**overrides, "transport_mode": TransportMode.OUTBOUND.value}
+                admin_store.put("operator_settings", overrides)
+                merged = {**merged, "transport_mode": TransportMode.OUTBOUND}
+            settings = Settings.model_validate(merged)
         if "session_max_days" not in overrides:
             # Older operator settings must use the same validated lifetime as the login cookies.
             settings = admin_store.merge_operator_settings(

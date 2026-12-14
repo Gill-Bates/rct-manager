@@ -203,8 +203,8 @@ class InboundStatus:
         if events is None:
             return {"enabled": False}
         return {
-            "enabled": settings.event_export_enabled,
-            "spool_enabled": settings.event_spool_enabled,
+            "enabled": settings.event_export_active,
+            "spool_enabled": settings.event_spool_active,
             "queue_length": events.queue_length,
             "dropped": dict(sorted(events.dropped.items())),
             "pushes_ok": events.pushes_ok,

@@ -1,5 +1,7 @@
 **/settings.env
 **/.env*
+# Local development compose file with host-specific network and paths
+**/compose-dev.yml
 
 # Python
 __pycache__/
