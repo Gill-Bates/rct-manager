@@ -288,3 +288,17 @@ def test_event_series_follows_the_exposed_selection() -> None:
 @pytest.mark.parametrize("auth", [True, False])
 def test_push_error_carries_the_authentication_flag(auth: bool) -> None:
     assert PushError("x", retryable=False, auth=auth).auth is auth
+def _build_parts(tmp_path, **overrides):
+    from app.api.app_factory import _build
+    from tests.api_helpers import make_settings
+    settings = make_settings(history_ledger_db_path=tmp_path / "rct-history.db", **overrides)
+    return _build(settings, ManualClock(), None)[2]
+def test_the_gateway_builds_the_durable_event_pipeline_without_the_opt_in_flags(tmp_path):
+    from tests.api_helpers import HOST, TSDB_SETTINGS
+    parts = _build_parts(
+        tmp_path, transport_mode="inbound", inbound_allowed_peers=[f"{HOST}/32"], **TSDB_SETTINGS
+    )
+    assert parts.event_queue is not None and parts.event_sink is not None
+    assert parts.event_spool is not None
+    outbound = _build_parts(tmp_path, **TSDB_SETTINGS)
+    assert outbound.event_queue is None and outbound.event_sink is None and outbound.event_spool is None

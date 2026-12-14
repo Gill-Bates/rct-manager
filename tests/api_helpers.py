@@ -41,6 +41,8 @@ def _fixed_pat(label: str) -> str:
     return body + _pat_checksum(body)
 
 
+# The minimum TSDB setting that satisfies the inbound gateway rule (a QuestDB host, no connection made).
+TSDB_SETTINGS = {"db_type": "questdb", "questdb_hostname": "localhost"}
 READ_TOKEN = _fixed_pat("ReadToken")
 WRITE_TOKEN = _fixed_pat("WriteToken")
 

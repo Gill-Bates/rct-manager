@@ -543,17 +543,49 @@ def test_gateway_environment_is_ignored_with_a_warning(
     assert "9900" not in messages["WARNING"]
 
 
+_TSDB = {"db_type": "questdb", "questdb_hostname": "localhost"}
 def test_inbound_mode_never_enables_write_support() -> None:
     settings = Settings(
         devices="wr1=10.0.0.5:8899",
         transport_mode="inbound",
         inbound_allowed_peers=["10.0.0.0/8"],
         enable_write_support=True,
+        **_TSDB,
     )
     assert settings.enable_write_support is False
     assert Settings(devices="wr1=10.0.0.5:8899", enable_write_support=True).enable_write_support
+def test_inbound_requires_a_tsdb_setting() -> None:
+    peers = {"inbound_allowed_peers": ["10.0.0.0/24"]}
+    detail = _fail_init(transport_mode="inbound", **peers)
+    assert "TSDB" in detail
+    for tsdb in (
+        {"db_type": "questdb", "questdb_hostname": "localhost"},
+        {
+            "db_type": "influxdb_v2",
+            "influxdb_hostname": "localhost",
+            "influxdb_organization": "org",
+            "influxdb_bucket": "bucket",
+            "influxdb_token": "token",
+        },
+    ):
+        settings = Settings(_env_file=None, transport_mode="inbound", **peers, **tsdb)
+        assert settings.tsdb_configured
+    assert not Settings(_env_file=None).tsdb_configured
+def test_inbound_with_incomplete_tsdb_is_still_rejected() -> None:
+    detail = _fail_init(
+        transport_mode="inbound", inbound_allowed_peers=["10.0.0.0/24"], db_type="influxdb_v2"
+    )
+    assert "INFLUXDB" in detail.upper()
+def test_the_gateway_implies_the_event_pipeline_without_changing_the_stored_flags() -> None:
+    inbound = Settings(_env_file=None, transport_mode="inbound", inbound_allowed_peers=["10.0.0.0/24"], **_TSDB)
+    assert inbound.event_export_active and inbound.event_spool_active
+    assert not inbound.event_export_enabled and not inbound.event_spool_enabled
+    outbound = Settings(_env_file=None, **_TSDB)
+    assert not outbound.event_export_active and not outbound.event_spool_active
+    opted_in = Settings(_env_file=None, event_export_enabled=True, **_TSDB)
+    assert opted_in.event_export_active and not opted_in.event_spool_active
 def test_inbound_requires_allowed_peers() -> None:
-    assert "INBOUND_ALLOWED_PEERS" in _fail_init(transport_mode="inbound")
+    assert "INBOUND_ALLOWED_PEERS" in _fail_init(transport_mode="inbound", **_TSDB)
 
 
 def test_inbound_rejects_automatic_dispatch() -> None:
@@ -561,6 +593,7 @@ def test_inbound_rejects_automatic_dispatch() -> None:
         transport_mode="inbound",
         inbound_allowed_peers=["10.0.0.0/24"],
         enable_automatic_dispatch=True,
+        **_TSDB,
     )
     assert "ENABLE_AUTOMATIC_DISPATCH" in detail
 
@@ -653,6 +686,7 @@ def test_inbound_accepts_exactly_ip_hosts_inside_a_non_empty_allowlist(hosts, pe
             devices=devices,
             transport_mode="inbound",
             inbound_allowed_peers=peers,
+            **_TSDB,
         )
         accepted = True
     except ValidationError:
@@ -738,6 +772,7 @@ _INBOUND = {
     "devices": "wr1=10.0.0.5:8899",
     "transport_mode": "inbound",
     "inbound_allowed_peers": ["10.0.0.0/24"],
+    **_TSDB,
     "db_type": "questdb",
     "questdb_hostname": "localhost",
 }
@@ -775,5 +810,6 @@ def test_inbound_rejects_two_endpoints_on_one_host() -> None:
             transport_mode="inbound",
             inbound_allowed_peers=["10.0.0.0/24"],
             devices="a=10.0.0.5:8899,b=10.0.0.5:9000",
+            **_TSDB,
         )
     assert "share a host" in str(info.value)

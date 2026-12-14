@@ -20,7 +20,7 @@ from app.api import server
 from app.api.restart import BackgroundRestart, _current_listener_holds, in_container, probe_listener
 from app.errors import ReconfigurationBuildError
 from app.history.gates import GateId, GateState, open_gate_store
-from tests.api_helpers import admin_session_headers, make_settings, running_app
+from tests.api_helpers import TSDB_SETTINGS, admin_session_headers, make_settings, running_app
 
 PASSWORD = "a much stronger password"
 
@@ -184,6 +184,7 @@ async def test_transport_mode_change_restarts_and_inbound_port_only_counts_in_in
     peers = {
         "inbound_allowed_peers": ["192.0.2.0/24"],
         "history_ledger_db_path": tmp_path / "rct-history.db",
+        **TSDB_SETTINGS,
     }
     async with _admin(tmp_path, **peers) as (h, headers):
         calls: list[str] = []
@@ -215,7 +216,7 @@ async def test_inbound_switch_is_refused_while_a_gate_rules_a_setting_out(tmp_pa
 
 
 async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile_changes(tmp_path):
-    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
+    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db", **TSDB_SETTINGS}
     async with _admin(tmp_path, **ledger) as (h, headers):
         calls: list[str] = []
         _fake_restarter(h.app, calls, debounce=0.05)
@@ -239,7 +240,8 @@ async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile
 
 
 async def test_gateway_switch_without_peers_is_refused_with_the_rule_named(tmp_path):
-    async with _admin(tmp_path, history_ledger_db_path=tmp_path / "rct-history.db") as (h, headers):
+    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db", **TSDB_SETTINGS}
+    async with _admin(tmp_path, **ledger) as (h, headers):
         before = h.app.state.admin_desired_settings
         refused = await _put(h, headers, {"transport_mode": "inbound"})
         assert refused.status_code == 400 and "INBOUND_ALLOWED_PEERS" in refused.json()["detail"]
@@ -247,7 +249,11 @@ async def test_gateway_switch_without_peers_is_refused_with_the_rule_named(tmp_p
 
 
 async def test_gateway_port_equal_to_the_http_port_is_refused(tmp_path):
-    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], "history_ledger_db_path": tmp_path / "rct-history.db"}
+    peers = {
+        "inbound_allowed_peers": ["192.0.2.0/24"],
+        "history_ledger_db_path": tmp_path / "rct-history.db",
+        **TSDB_SETTINGS,
+    }
     async with _admin(tmp_path, **peers) as (h, headers):
         before = h.app.state.admin_desired_settings
         port = h.app.state.runtime.settings.bind_port
@@ -257,7 +263,11 @@ async def test_gateway_port_equal_to_the_http_port_is_refused(tmp_path):
 
 
 async def test_registered_push_is_refused_while_gate_g4_is_no_go(tmp_path):
-    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], "history_ledger_db_path": tmp_path / "rct-history.db"}
+    peers = {
+        "inbound_allowed_peers": ["192.0.2.0/24"],
+        "history_ledger_db_path": tmp_path / "rct-history.db",
+        **TSDB_SETTINGS,
+    }
     async with _admin(tmp_path, **peers) as (h, headers):
         open_gate_store(h.app.state.admin_desired_settings).set(GateId.G4, GateState.NO_GO, "alice")
         refused = await _put(

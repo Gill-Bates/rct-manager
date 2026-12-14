@@ -916,7 +916,8 @@ def _inbound_app(tmp_path, **overrides):
         _env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db",
         history_ledger_db_path=tmp_path / "rct-history.db", transport_mode="inbound",
         inbound_allowed_peers=["127.0.0.0/8"],
-        devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=8899)], **overrides)
+        devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=8899)],
+        **{"db_type": "questdb", "questdb_hostname": "localhost", **overrides})
     return create_app(settings)
 async def _ready_session(client, password):
     csrf = await _changed_not_accepted(client, password)
