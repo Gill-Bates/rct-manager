@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
+from pydantic import ValidationError
 
 from app.admin.store import AdminStore
 from app.api import server
@@ -361,3 +362,37 @@ def test_failed_reexec_exits_nonzero_so_the_supervisor_restarts(monkeypatch):
     monkeypatch.setattr(uvicorn.Server, "serve", fake_serve)
     monkeypatch.setattr(server, "_reexec", broken)
     assert server.run_server(app, make_settings()) == 1
+
+
+async def test_inbound_switch_is_refused_without_a_tsdb_setting(tmp_path):
+    async with _admin(tmp_path, inbound_allowed_peers=["192.0.2.0/24"]) as (h, headers):
+        before = h.app.state.admin_desired_settings
+        persisted = h.app.state.admin_store.get("operator_settings")
+        refused = await _put(h, headers, {"transport_mode": "inbound"})
+        assert refused.status_code == 409 and "TSDB" in refused.json()["detail"]
+        assert h.app.state.admin_desired_settings == before
+        assert h.app.state.admin_store.get("operator_settings") == persisted
+        assert before.transport_mode.value == "outbound"
+
+
+async def test_tsdb_cannot_be_removed_while_the_gateway_is_on_but_together_with_it(tmp_path):
+    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], **TSDB_SETTINGS}
+    async with _admin(tmp_path, **peers) as (h, headers):
+        _fake_restarter(h.app, [], debounce=0.05)
+        assert (await _put(h, headers, {"transport_mode": "inbound"})).status_code == 200
+        before = h.app.state.admin_desired_settings
+        refused = await _put(h, headers, {"db_type": None})
+        assert refused.status_code == 409 and "switch the gateway off" in refused.json()["detail"]
+        assert h.app.state.admin_desired_settings == before
+        assert before.db_type is not None
+        both = await _put(h, headers, {"transport_mode": "outbound", "db_type": None})
+        assert both.status_code == 200
+        assert h.app.state.admin_desired_settings.db_type is None
+
+
+def test_validator_backstops_the_gateway_without_tsdb_in_the_merge(tmp_path):
+    store = AdminStore(tmp_path / "admin.db", "s" * 48)
+    store.initialize()
+    base = make_settings(inbound_allowed_peers=["192.0.2.0/24"])
+    with pytest.raises(ValidationError, match="TSDB"):
+        store.merge_operator_settings(base, {"transport_mode": "inbound"})

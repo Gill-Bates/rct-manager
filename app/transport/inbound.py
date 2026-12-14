@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -38,6 +38,7 @@ class AcceptResult(StrEnum):
     REJECTED_LIMIT = "rejected_limit"
     REPLACED = "replaced"
     IDLE_TIMEOUT = "idle_timeout"
+    REJECTED_NO_TSDB = "rejected_no_tsdb"
 
 
 def normalize_host(host: str) -> str | None:
@@ -93,7 +94,9 @@ class SessionRegistry:
         clock: Clock,
         *,
         max_sessions: int = 4,
+        admit: Callable[[], bool] | None = None,
     ) -> None:
+        self._admit = admit
         self._allowed = tuple(allowed_peers)
         self._targets: dict[str, TransportEndpoint] = dict(targets)
         self._clock = clock
@@ -160,6 +163,10 @@ class SessionRegistry:
         peer: str,
     ) -> AcceptResult:
         """Attach the connection to its device or abort it without sending a byte."""
+        if self._admit is not None and not self._admit():
+            self._abort(writer)
+            self._reject(AcceptResult.REJECTED_NO_TSDB, peer)
+            return AcceptResult.REJECTED_NO_TSDB
         host = normalize_host(peer)
         endpoint = self._targets.get(host) if host is not None else None
         if host is None or endpoint is None or not self._is_allowed(host):

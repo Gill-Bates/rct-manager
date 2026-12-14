@@ -1246,6 +1246,7 @@ def _lifespan(
                 inbound_targets(parts.device_endpoints),
                 runtime.clock,
                 max_sessions=INBOUND_MAX_SESSIONS,
+                admit=lambda: runtime.settings.tsdb_configured,
             )
             inbound_listener = InboundListener(
                 inbound_registry,
@@ -1254,6 +1255,8 @@ def _lifespan(
                 runtime.clock,
             )
             await inbound_listener.start()  # a bind failure aborts the startup
+            if event_exporter is not None:
+                event_exporter.start_spool()  # buffer from the first session, not behind the password gate
             app.state.inbound_registry = inbound_registry
             app.state.inbound_listener = inbound_listener
             if runtime.shutdown is not None:

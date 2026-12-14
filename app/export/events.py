@@ -232,6 +232,8 @@ class EventExporter:
         self._waiting_since: float | None = None
         self._spool_failures = 0
         self._tasks: list[asyncio.Task] = []
+        self._spool_task: asyncio.Task | None = None
+        self._export_task: asyncio.Task | None = None
         self.recovered_callbacks: list[Callable[[], None]] = []
         if spool is not None:
             self._stats.spooled = spool.count
@@ -354,13 +356,20 @@ class EventExporter:
         while True:
             await self._clock.sleep(await self.cycle())
 
+    def start_spool(self) -> None:
+        """Start only the spool writer (queue -> SQLite); idempotent, a no-op without a spool."""
+        if self._spool is None or self._spool_task is not None:
+            return
+        self._spool_task = asyncio.create_task(self._spool_loop())
+        self._tasks.append(self._spool_task)
+
     def start(self) -> list[asyncio.Task]:
         """Start the export task and, with a spool, the spool task; a second call is a no-op."""
-        if self._tasks:
+        if self._export_task is not None:
             return list(self._tasks)
-        if self._spool is not None:
-            self._tasks.append(asyncio.create_task(self._spool_loop()))
-        self._tasks.append(asyncio.create_task(self._export_loop()))
+        self.start_spool()
+        self._export_task = asyncio.create_task(self._export_loop())
+        self._tasks.append(self._export_task)
         log.info("Event export enabled%s", " with spool" if self._spool is not None else "")
         return list(self._tasks)
 
@@ -370,6 +379,8 @@ class EventExporter:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
+        self._spool_task = None
+        self._export_task = None
         if self._spool is not None:
             try:
                 await asyncio.wait_for(self.flush_to_spool(), timeout=max(grace, 0.0))

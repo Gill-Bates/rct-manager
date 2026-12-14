@@ -5,6 +5,7 @@
 #
 """Event export pipeline: sink, bounded queue, spool and batch exporter (Requirements 11 and 12)."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -302,3 +303,70 @@ def test_the_gateway_builds_the_durable_event_pipeline_without_the_opt_in_flags(
     assert parts.event_spool is not None
     outbound = _build_parts(tmp_path, **TSDB_SETTINGS)
     assert outbound.event_queue is None and outbound.event_sink is None and outbound.event_spool is None
+
+
+def _gateway_sink(queue: EventQueue) -> CompositeSampleSink:
+    return CompositeSampleSink([EventSink(queue, _series)])
+
+
+async def test_gateway_samples_survive_a_tsdb_outage_and_arrive_in_order(clock, tmp_path: Path) -> None:
+    queue = EventQueue()
+    spool = EventSpool(tmp_path / "events.db")
+    sender = _Sender([PushError("down")] * 3)
+    exporter = _exporter(clock, sender, queue=queue, spool=spool)
+    recovered: list[bool] = []
+    exporter.recovered_callbacks.append(lambda: recovered.append(True))
+    gateway_sink = _gateway_sink(queue)
+    for i in range(30):
+        gateway_sink.sample("main", "grid_power", float(i), MOMENT + timedelta(seconds=i))
+    await exporter.flush_to_spool()
+    assert spool.count == 30 and len(queue) == 0
+    await exporter.cycle()  # starts the 5 s wait of a small backlog
+    clock.advance(10)
+    for _ in range(3):
+        await exporter.cycle()
+        clock.advance(200)
+    assert sender.bodies == [] and spool.count == 30 and not recovered
+    await exporter.cycle()
+    lines = [line for body in sender.bodies for line in body.splitlines()]
+    assert len(lines) == 30 and spool.count == 0 and recovered == [True]
+    assert [line.split(" ")[-1] for line in lines] == sorted(line.split(" ")[-1] for line in lines)
+    assert len({line.split(" ")[-1] for line in lines}) == 30
+    assert queue.stats.exported == 30
+
+
+async def test_gateway_events_spooled_in_an_outage_are_resent_after_a_restart(clock, tmp_path: Path) -> None:
+    path = tmp_path / "events.db"
+    queue = EventQueue()
+    first = _exporter(clock, _Sender([PushError("down")] * 2), queue=queue, spool=EventSpool(path))
+    gateway_sink = _gateway_sink(queue)
+    for i in range(5):
+        gateway_sink.sample("main", "grid_power", float(i), MOMENT + timedelta(seconds=i))
+    await first.stop(5.0)
+    sender = _Sender()
+    restarted = _exporter(clock, sender, spool=EventSpool(path))
+    await restarted.cycle()
+    clock.advance(10)
+    await restarted.cycle()
+    assert len(sender.bodies[0].splitlines()) == 5
+    assert EventSpool(path).count == 0
+
+
+async def test_the_spool_writer_runs_without_the_export_loop(clock, tmp_path: Path) -> None:
+    queue = EventQueue()
+    spool = EventSpool(tmp_path / "events.db")
+    exporter = _exporter(clock, _Sender(), queue=queue, spool=spool)
+    exporter.start_spool()
+    exporter.start_spool()  # idempotent
+    for i in range(3):
+        queue.put(_event(i))
+    for _ in range(200):
+        clock.advance(0.5)
+        await asyncio.sleep(0.01)
+        if spool.count == 3:
+            break
+    assert spool.count == 3 and len(queue) == 0
+    assert len(exporter._tasks) == 1  # export loop stays held back
+    exporter.start()
+    assert len(exporter._tasks) == 2
+    await exporter.stop(1.0)

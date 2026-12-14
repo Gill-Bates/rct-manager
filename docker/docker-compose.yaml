@@ -12,6 +12,9 @@ services:
       HMAC_SECRET: ${HMAC_SECRET:?HMAC_SECRET must be set} # head -c 32 /dev/urandom | base64
       BIND_ADDRESS: 0.0.0.0
       ALLOW_NON_LOOPBACK_BIND: "true"
+      # A host proxy reaches the published port via the Docker bridge gateway; narrow this to your bridge subnet.
+      TRUSTED_PROXIES: ${RCT_TRUSTED_PROXIES:-172.16.0.0/12}
+      FORWARDED_HEADER: X-Forwarded-For
     logging:
       driver: json-file
       options:

@@ -944,7 +944,9 @@ async def test_inbound_receive_only_report_sends_nothing(tmp_path):
     app = _inbound_app(tmp_path)
     async with _api_client(app) as client:
         await _ready_session(client, app.state.first_start_password)
-        profile = (await client.get("/admin/api/inbound")).json()["send_profile"]
+        report = (await client.get("/admin/api/inbound")).json()
+        assert report["tsdb_configured"] is True and report["tsdb_required_reason"] is None
+        profile = report["send_profile"]
         assert profile["profile"] == ["receive_only"] and profile["allowed_frame_classes"] == []
         assert profile["sends_to_inverter"] is False
 @pytest.mark.asyncio
@@ -954,6 +956,7 @@ async def test_outbound_report_has_no_gates_and_gate_routes_refuse(tmp_path):
         h = await _ready_session(client, app.state.first_start_password)
         body = (await client.get("/admin/api/inbound")).json()
         assert body["transport_mode"] == "outbound" and body["gates"] is None and body["send_profile"] is None
+        assert body["tsdb_configured"] is False and "TSDB" in body["tsdb_required_reason"]
         assert (await client.put("/admin/api/inbound/gates/G1", headers=h, json={"state": "no_go"})).status_code == 409
 @pytest.mark.asyncio
 async def test_gate_go_needs_a_capture_reference_and_a_session(tmp_path):
