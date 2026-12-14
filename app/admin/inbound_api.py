@@ -24,6 +24,7 @@ from app.history.gates import GateId, GateState, GateStore, ProbeRecord
 from app.observability.inbound_status import InboundStatus
 
 router = APIRouter(prefix="/admin/api/inbound", include_in_schema=False)
+history_router = APIRouter(prefix="/admin/api/history", include_in_schema=False)
 
 _OPERATOR = "admin"  # the instance has exactly one admin account
 
@@ -72,7 +73,7 @@ async def get_inbound(request: Request) -> dict:
     status = _status(request)
     store = getattr(request.app.state, "gate_store", None)
     reports = await asyncio.to_thread(store.report) if store is not None else None
-    return status.report(reports)
+    return await asyncio.to_thread(status.report, reports)
 
 
 @router.get("/gates")
@@ -148,3 +149,19 @@ def get_capture(request: Request) -> Response:
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="inbound-capture.json"'},
     )
+
+
+@history_router.post("/approve-extension")
+async def approve_extension(request: Request) -> dict:
+    """Release a retention extension for planning; the answer lists what becomes eligible."""
+    require_admin(request, mutation=True, session_only=True)
+    reporter = getattr(request.app.state, "history_reporter", None)
+    if reporter is None:
+        raise HTTPException(409, "History sync is not enabled")
+    outcome = await asyncio.to_thread(reporter.approve_extension)
+    if not outcome["approved"]:
+        raise HTTPException(409, "No retention extension waits for approval")
+    scheduler = getattr(request.app.state, "history_scheduler", None)
+    if scheduler is not None:
+        scheduler.trigger("extension_approved")
+    return outcome

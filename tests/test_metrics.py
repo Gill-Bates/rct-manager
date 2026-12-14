@@ -20,7 +20,7 @@ from app.catalog.registry import RegistryCatalog
 from app.errors import ConfigError
 from app.gateway.cache import MemoryCache
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
-from app.observability.inbound_status import InboundDeviceMetrics
+from app.observability.inbound_status import HistoryDeviceMetrics, InboundDeviceMetrics
 from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
@@ -361,3 +361,42 @@ def test_inbound_families_use_only_device_and_fixed_result_labels() -> None:
     assert by_series[("rct_inbound_send_refused_total", (("device", "main"),))] == 5
     assert ("rct_inbound_last_frame_timestamp_seconds", (("device", "quiet"),)) not in by_series
     assert by_series[("rct_inbound_sends_to_inverter", ())] == 0
+
+
+class _HistorySource:
+    def history_metrics(self) -> list[HistoryDeviceMetrics]:
+        return [
+            HistoryDeviceMetrics(
+                "main",
+                {("day", "available"): 2, ("year", "empty"): 1},
+                {"day": 5, "year": 0},
+                {"ok": 7, "error": 1, "unverified": 0},
+                2,
+                {"target_changed": 1, "restore_suspected": 0, "records_lost": 3},
+                4,
+            )
+        ]
+
+
+def test_history_families_use_only_device_family_and_fixed_enumerations() -> None:
+    # Feature: inbound-push-gateway, Property 46: bounded label cardinality
+    exporter = MetricsExporter(MemoryCache(10.0, 20.0), lambda: NOW, ServiceCounters(), [], [], NAMES, [])
+    assert "rct_history" not in exporter.render()
+    exporter.set_history(_HistorySource())
+    rows = [row for row in _parse(exporter.render()) if row[0].startswith("rct_history_")]
+    assert {name for name, _, _ in rows} == {
+        "rct_history_series", "rct_history_missing_records", "rct_history_writes_total",
+        "rct_history_consistency_findings", "rct_history_audit_findings_total", "rct_history_collisions",
+    }
+    allowed = {
+        "device": {"main"},
+        "family": {"minutes", "day", "month", "year", "other"},
+        "state": {"available", "empty", "unsupported", "unresponsive"},
+        "result": {"ok", "error", "unverified"},
+        "reason": {"target_changed", "restore_suspected", "records_lost"},
+    }
+    for _, labels, _ in rows:
+        assert all(value in allowed[key] for key, value in labels.items())
+    by_series = {(name, tuple(sorted(labels.items()))): value for name, labels, value in rows}
+    assert by_series[("rct_history_audit_findings_total", (("device", "main"), ("reason", "records_lost")))] == 3
+    assert by_series[("rct_history_collisions", (("device", "main"),))] == 4

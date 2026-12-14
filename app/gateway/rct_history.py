@@ -29,6 +29,11 @@ DAY_CONFLICT_REL = 0.005
 log = logging.getLogger(__name__)
 
 
+def refinement_tolerance(value: float) -> float:
+    """Largest spread of repeated day points that still counts as logger refinement."""
+    return max(DAY_CONFLICT_ABS_WH, DAY_CONFLICT_REL * value)
+
+
 class RctDailyConsumptionHistory:
     def __init__(self, gateway: RctGateway, timezone: Callable[[], str]) -> None:
         self._gateway = gateway
@@ -76,7 +81,7 @@ class RctDailyConsumptionHistory:
         """
         best = max(found)
         spread = best - min(found)
-        if spread <= max(DAY_CONFLICT_ABS_WH, DAY_CONFLICT_REL * best):
+        if spread <= refinement_tolerance(best):
             if len(found) > 1:
                 log.debug(
                     "Inverter day history of %s: %d refinement points for %s (spread %.2f Wh)",

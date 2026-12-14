@@ -1204,6 +1204,31 @@ class RctGateway:
             raise DeviceUnreachable()
         return decode_string(result.frame.payload, self._encoding)[0]
 
+    async def history_identity(self, device_id: str) -> str:
+        """Serial number that identifies the device for the history ledger (one read per session)."""
+        serial = await self.read_inverter_serial(device_id)
+        self.set_reported_serial(device_id, serial)
+        return serial
+
+    def history_idle(self, device_id: str) -> bool:
+        """True while no other request waits in the device's queue."""
+        return self._device(device_id).serializer.queue_length() == 0
+
+    def history_attachment(self, device_id: str) -> int | None:
+        """Connection epoch the history sync may query through now; None without a usable session.
+
+        Inbound mode needs an attached session; this never dials.
+        """
+        binding = self._device(device_id)
+        if self._inbound:
+            usable = binding.endpoint.has_session
+        else:
+            usable = self.device_status(device_id).state in (
+                DeviceState.OK,
+                DeviceState.DEGRADED,
+            )
+        return binding.endpoint.connection_epoch if usable else None
+
     def _trace_history_query(self, device_id: str, name: str, object_id: int) -> None:
         """Rate-limited DEBUG record of an outgoing compound-history query (no payload).
 

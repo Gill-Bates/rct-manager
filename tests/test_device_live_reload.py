@@ -344,3 +344,24 @@ async def test_event_export_wires_the_sink_and_flushes_the_spool_on_shutdown(tmp
     from app.export.events import EventSpool
 
     assert EventSpool(tmp_path / "rct-events.db").count == 1
+
+
+async def test_history_sync_is_wired_only_when_enabled(tmp_path):
+    options = {
+        "hmac_secret": "s" * 48,
+        "admin_db_path": tmp_path / "rct.db",
+        "history_ledger_db_path": tmp_path / "rct-history.db",
+        "db_type": "influxdb_v2",
+        "influxdb_hostname": "http://127.0.0.1:1",
+        "influxdb_token": "t",
+        "influxdb_organization": "o",
+        "influxdb_bucket": "b",
+    }
+    async with running_app(make_settings(**options), settle=False) as h:
+        assert getattr(h.app.state, "history_scheduler", None) is None
+    options.update(history_sync_enabled=True, influxdb_history_bucket="h")
+    async with running_app(make_settings(**options), settle=False) as h:
+        assert h.app.state.history_scheduler is not None
+        assert h.app.state.history_engine is not None
+        assert h.app.state.inbound_status.history is h.app.state.history_reporter
+    assert (tmp_path / "rct-history.db").exists()

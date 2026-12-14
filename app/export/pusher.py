@@ -8,6 +8,8 @@
 
 import asyncio
 import base64
+import csv
+import io
 import json
 import logging
 import ssl
@@ -53,9 +55,13 @@ class Target:
     headers: dict[str, str]
     verify_tls: bool
     exec_path: str | None = None  # QuestDB SQL endpoint
+    org: str = ""  # InfluxDB read paths
+    bucket: str = ""
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "Target":
+    def from_settings(
+        cls, settings: Settings, *, bucket: str | None = None
+    ) -> "Target":
         endpoint = settings.export_endpoint()
         if endpoint is None:
             raise ValueError("export is disabled")
@@ -63,7 +69,7 @@ class Target:
             query = urlencode(
                 {
                     "org": settings.influxdb_organization,
-                    "bucket": settings.influxdb_bucket,
+                    "bucket": bucket or settings.influxdb_bucket,
                     "precision": "ns",
                 },
                 quote_via=quote,
@@ -78,6 +84,8 @@ class Target:
                 f"/api/v2/write?{query}",
                 {"Authorization": f"Token {token}"},
                 settings.influxdb_verify_tls,
+                org=settings.influxdb_organization,
+                bucket=bucket or settings.influxdb_bucket,
             )
         headers: dict[str, str] = {}
         if settings.questdb_username and settings.questdb_password:
@@ -99,13 +107,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _request(target: Target, path: str, data: bytes | None) -> bytes:
+def _request(
+    target: Target,
+    path: str,
+    data: bytes | None,
+    *,
+    content_type: str = "text/plain; charset=utf-8",
+) -> bytes:
     # base_url is built by Endpoint.base_url and is always http or https.
     request = urllib.request.Request(  # noqa: S310
         target.base_url + path, data=data, headers=target.headers
     )
     if data is not None:
-        request.add_header("Content-Type", "text/plain; charset=utf-8")
+        request.add_header("Content-Type", content_type)
     context = None
     if target.base_url.startswith("https") and not target.verify_tls:
         context = ssl.create_default_context()
@@ -157,6 +171,28 @@ def questdb_exec(target: Target, sql: str) -> dict:
     if isinstance(data, dict) and data.get("error"):
         raise PushError(f"QuestDB rejected SQL: {data['error']}", retryable=False)
     return data if isinstance(data, dict) else {}
+
+
+def influx_get(target: Target, path: str) -> dict:
+    """Read-only JSON GET against the InfluxDB API (bucket metadata)."""
+    try:
+        data = json.loads(_request(target, path, None))
+    except ValueError:
+        raise PushError("InfluxDB returned an invalid JSON response") from None
+    return data if isinstance(data, dict) else {}
+
+
+def influx_query(target: Target, flux: str) -> list[dict[str, str]]:
+    """Run a Flux query; the annotation-free CSV result as one dict per row."""
+    path = f"/api/v2/query?{urlencode({'org': target.org}, quote_via=quote)}"
+    body = json.dumps({"query": flux, "dialect": {"annotations": []}}).encode()
+    raw = _request(target, path, body, content_type="application/json")
+    # Each Flux table repeats its header line, which parses as a row whose _time is "_time".
+    return [
+        row
+        for row in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace")))
+        if row.get("_time") and row["_time"] != "_time"
+    ]
 
 
 class PushExporter:

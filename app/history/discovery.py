@@ -17,6 +17,7 @@ import statistics
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 from app.errors import DeviceTimeout, ProtocolError
 from app.history.catalog import LoggerSeries
@@ -195,7 +196,7 @@ def _backoff(failures: int) -> timedelta:
 
 def _resolution(stamps: list[datetime]) -> float | None:
     unique = sorted(set(stamps))
-    gaps = [(b - a).total_seconds() for a, b in zip(unique, unique[1:], strict=False)]
+    gaps = [(b - a).total_seconds() for a, b in pairwise(unique)]
     return statistics.median(gaps) if gaps else None
 
 

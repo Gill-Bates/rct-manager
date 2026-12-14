@@ -17,6 +17,9 @@ from app.export.questdb_admin import (
     MAX_EXEC_TARGET_BYTES,
     PRESETS,
     QuestDbProvisioner,
+    apply_history_ttl,
+    create_history_marker_table_sql,
+    create_history_table_sql,
     effective_raw_days,
     exec_target,
     rollup_ddl,
@@ -393,3 +396,22 @@ def test_dashboard_discovers_the_view_holding_its_rollup_column() -> None:
     assert '"rct_grid_power_watts_avg"' in raw_sql and 'FROM "${rollup_view}"' in raw_sql
     ddls = [ddl for _, ddl in rollup_views("rct", PRESETS["medium"], CATALOG_COLUMNS)]
     assert sum('AS "rct_grid_power_watts_avg"' in ddl for ddl in ddls) == 1
+
+
+def test_history_tables_deduplicate_on_the_record_key_and_the_marker_has_no_ttl() -> None:
+    table = create_history_table_sql("rct_history")
+    assert "PARTITION BY MONTH WAL DEDUP UPSERT KEYS(timestamp, identity, object_id, occurrence)" in table
+    assert "TTL" not in table and "VIEW" not in table
+    marker = create_history_marker_table_sql("rct_history_marker")
+    assert "TTL" not in marker and "DEDUP" not in marker
+
+
+def test_history_ttl_follows_the_ownership_rules() -> None:
+    unlimited = FakeQuestDb()
+    assert apply_history_ttl(unlimited, "rct_history", 0) and unlimited.sql == []
+    fresh = FakeQuestDb()
+    assert apply_history_ttl(fresh, "rct_history", 30)
+    assert fresh.altered() == ['ALTER TABLE "rct_history" SET TTL 30 DAYS;']
+    foreign = FakeQuestDb(ttl=(7, "DAY"))
+    assert apply_history_ttl(foreign, "rct_history", 30)
+    assert foreign.altered() == []

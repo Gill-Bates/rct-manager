@@ -28,6 +28,8 @@ class HistoryStatusSource(Protocol):
 
     def history_summary(self) -> list[dict[str, Any]]: ...
 
+    def retention_extension(self) -> dict[str, Any] | None: ...
+
 
 @dataclass(frozen=True, slots=True)
 class InboundDeviceMetrics:
@@ -36,6 +38,23 @@ class InboundDeviceMetrics:
     epoch: int
     unknown_objects: int
     send_refused: int
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryDeviceMetrics:
+    """Per device values of the history metrics; keys are Logger_Family, status and fixed enums."""
+
+    device_id: str
+    series: Mapping[tuple[str, str], int]
+    missing_records: Mapping[str, int]
+    writes: Mapping[str, int]
+    consistency_findings: int
+    audit_findings: Mapping[str, int]
+    collisions: int
+
+
+class HistoryMetricsSource(Protocol):
+    def history_metrics(self) -> list[HistoryDeviceMetrics]: ...
 
 
 class InboundMetricsSource(Protocol):
@@ -215,6 +234,7 @@ class InboundStatus:
             "devices": self.devices() if inbound else [],
             "event_export": self.event_export(),
             "history": history.history_summary() if history else [],
+            "retention_extension": history.retention_extension() if history else None,
         }
 
     # InboundMetricsSource

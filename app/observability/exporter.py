@@ -19,7 +19,7 @@ from datetime import datetime
 
 from app.errors import ConfigError
 from app.gateway.cache import CacheFreshness, ValueStore, age_seconds
-from app.observability.inbound_status import InboundMetricsSource
+from app.observability.inbound_status import HistoryMetricsSource, InboundMetricsSource
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
 
@@ -123,10 +123,15 @@ class MetricsExporter:
                 self._states[metric] = states
         self._warned_codes: set[tuple[str, int]] = set()
         self._inbound: InboundMetricsSource | None = None
+        self._history: HistoryMetricsSource | None = None
 
     def set_inbound(self, source: InboundMetricsSource | None) -> None:
         """Expose the inbound families; None (outbound mode) keeps them out."""
         self._inbound = source
+
+    def set_history(self, source: HistoryMetricsSource | None) -> None:
+        """Expose the history families while history sync is enabled."""
+        self._history = source
 
     def set_exposed(self, names: list[str]) -> None:
         """Replace the exposed metric selection; the caller has validated the names."""
@@ -218,6 +223,8 @@ class MetricsExporter:
         self._transport_families(family)
         if self._inbound is not None:
             self._inbound_families(family, self._inbound)
+        if self._history is not None:
+            self._history_families(family, self._history)
         if self._service.events is None:  # event export carries the device values instead
             self._value_families(family)
         else:
@@ -293,6 +300,38 @@ class MetricsExporter:
         family(
             "rct_inbound_sends_to_inverter", "gauge", "1 when the active send profile sends frames to the inverter.",
             [("rct_inbound_sends_to_inverter", "", int(source.sends_to_inverter()))],
+        )  # fmt: skip
+
+    @staticmethod
+    def _history_families(family, source: HistoryMetricsSource) -> None:
+        devices = source.history_metrics()
+        family(
+            "rct_history_series", "gauge", "Logger series by family and discovery status.",
+            [("rct_history_series", _labels(device=d.device_id, family=f, state=state), count)
+             for d in devices for (f, state), count in sorted(d.series.items())],
+        )  # fmt: skip
+        family(
+            "rct_history_missing_records", "gauge", "Records of open MISSING ranges by logger family.",
+            [("rct_history_missing_records", _labels(device=d.device_id, family=f), count)
+             for d in devices for f, count in sorted(d.missing_records.items())],
+        )  # fmt: skip
+        family(
+            "rct_history_writes_total", "counter", "History records written, by result.",
+            [("rct_history_writes_total", _labels(device=d.device_id, result=r), count)
+             for d in devices for r, count in sorted(d.writes.items())],
+        )  # fmt: skip
+        family(
+            "rct_history_consistency_findings", "gauge", "Open consistency findings.",
+            [("rct_history_consistency_findings", _labels(device=d.device_id), d.consistency_findings) for d in devices],
+        )  # fmt: skip
+        family(
+            "rct_history_audit_findings_total", "counter", "Coverage audit findings by reason.",
+            [("rct_history_audit_findings_total", _labels(device=d.device_id, reason=r), count)
+             for d in devices for r, count in sorted(d.audit_findings.items())],
+        )  # fmt: skip
+        family(
+            "rct_history_collisions", "gauge", "Open timestamp collisions.",
+            [("rct_history_collisions", _labels(device=d.device_id), d.collisions) for d in devices],
         )  # fmt: skip
 
     def _event_families(self, family) -> None:

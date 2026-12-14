@@ -987,3 +987,19 @@ async def test_probe_and_capture_are_session_only_and_need_capture_enabled(tmp_p
     token = app.state.admin_store.create_token("rw", "read/write", None)[1]
     async with _api_client(app) as bearer:
         assert (await bearer.get("/admin/api/inbound/capture", headers={"Authorization": f"Bearer {token}"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_approve_extension_is_session_only_and_needs_history_sync(tmp_path):
+    app = _inbound_app(tmp_path)
+    async with _api_client(app) as client:
+        h = await _ready_session(client, app.state.first_start_password)
+        assert (await client.post("/admin/api/history/approve-extension", headers=h)).status_code == 409
+        body = (await client.get("/admin/api/inbound")).json()
+        assert body["history"] == [] and body["retention_extension"] is None
+    token = app.state.admin_store.create_token("rw", "read/write", None)[1]
+    async with _api_client(app) as anonymous:
+        denied = await anonymous.post(
+            "/admin/api/history/approve-extension", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert denied.status_code == 403

@@ -3122,3 +3122,25 @@ def test_theme_toggle_is_a_three_state_button_naming_state_and_action():
         and "setAttribute('aria-pressed'"
         not in js[js.index("function syncThemeToggle") : js.index("function initShell")]
     )
+
+
+def test_dashboard_has_inbound_card_and_history_table_wired_to_the_inbound_api() -> None:
+    template = (ADMIN_DIR / "templates/dashboard.html").read_text(encoding="utf-8")
+    js = (ADMIN_DIR / "static/js/admin-inbound.js").read_text(encoding="utf-8")
+    start = (ADMIN_DIR / "static/js/admin.js").read_text(encoding="utf-8")
+    # Both sections stay hidden until the report says they apply (outbound dashboards are unchanged).
+    for section in ("inbound-card", "history-card"):
+        assert re.search(rf'<section id="{section}"[^>]*\bhidden>', template)
+    for cell in ("inbound-sends", "inbound-profile", "inbound-listener", "inbound-gates", "inbound-events"):
+        assert f'id="{cell}"' in template
+    assert 'id="inbound-devices"' in template and 'id="history-series"' in template
+    assert "api('inbound'" in js and "api('history/approve-extension', { method: 'POST' })" in js
+    assert "initInboundCard();" in start
+    # An active profile is never presented as passive: the text comes from the server description.
+    assert "profile.description" in js and "sends_to_inverter" in js
+
+
+def test_device_editor_labels_the_host_as_source_ip_in_inbound_mode() -> None:
+    js = (ADMIN_DIR / "static/js/admin-settings-devices.js").read_text(encoding="utf-8")
+    assert "settingsDraft.transport_mode === 'inbound' ? 'Source IP address'" in js
+    assert "hostInput.placeholder = hostLabel();" in js and "'IP address or host name'" in js

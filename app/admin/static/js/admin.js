@@ -46,6 +46,7 @@ async function bootstrapAdminPage() {
       // modal, which may never open. Load it lazily on first open instead of on every dashboard
       // load (SEC-06).
       initInvertersModalLazy();
+      initInboundCard();
       await Promise.all([loadDashboard().finally(markDashboardDataReady), loadMetricCount()]);
     }
     else if (page === 'tokens') initTokens();

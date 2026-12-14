@@ -43,6 +43,7 @@ from app.admin.forecast_refresh import (
     run_solar_refresh_loop,
     run_spot_market_refresh_loop,
 )
+from app.admin.inbound_api import history_router as admin_history_router
 from app.admin.inbound_api import router as admin_inbound_router
 from app.admin.store import AdminStore
 from app.admin.ui import install_ui
@@ -60,6 +61,7 @@ from app.catalog.base import is_numeric
 from app.catalog.registry import RegistryCatalog
 from app.clock import Clock, SystemClock
 from app.config import (
+    DbType,
     DeviceEntry,
     InboundPushMode,
     Settings,
@@ -101,6 +103,7 @@ from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
 from app.gateway.sample_sink import CompositeSampleSink
 from app.history.gates import GateStore, check_gate_dependencies, open_gate_store
+from app.history.scheduler import HistoryScheduler
 from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
@@ -1027,6 +1030,106 @@ async def _inventory_loop(
         await clock.sleep(_INVENTORY_CHECK_SECONDS)
 
 
+def _history_scheduler(
+    runtime: Runtime, gateway: RctGateway, app: FastAPI
+) -> HistoryScheduler | None:
+    """History sync wiring: engine, read-only TSDB readers and the scheduler; None while disabled."""
+    from app.export import pusher
+    from app.export.questdb_admin import history_marker_table_name
+    from app.history.auditor import CoverageAuditor
+    from app.history.catalog import HistoryCatalog
+    from app.history.consistency import ConsistencyChecker
+    from app.history.engine import HistorySyncEngine, read_only
+    from app.history.fingerprint import InfluxTarget, QuestDbTarget
+    from app.history.ledger import LedgerDb
+    from app.history.reporting import HistoryReporter
+    from app.history.retention import (
+        InfluxRetentionSource,
+        QuestDbRetentionSource,
+        RetentionAdapter,
+    )
+    from app.history.verifier import CoverageVerifier, InfluxPresence, QuestDbPresence
+    from app.history.writer import HistoryWriter, history_bucket, history_measurement
+
+    settings = runtime.settings
+    if not settings.history_sync_enabled or settings.export_endpoint() is None:
+        return None
+    target = pusher.Target.from_settings(settings, bucket=history_bucket(settings))
+    table = history_measurement(settings)
+    marker_table = history_marker_table_name(pusher.measurement_name(settings))
+    if settings.db_type is DbType.QUESTDB:
+        execute = read_only(lambda sql: pusher.questdb_exec(target, sql))
+        source = QuestDbRetentionSource(execute, table)
+        presence = QuestDbPresence(execute, table)
+        probe = QuestDbTarget(
+            execute,
+            lambda body: pusher.write(target, body),
+            target.base_url,
+            table,
+            marker_table,
+        )
+    else:
+        source = InfluxRetentionSource(
+            lambda path: pusher.influx_get(target, path), target.bucket, target.org
+        )
+        presence = InfluxPresence(
+            lambda flux: pusher.influx_query(target, flux), target.bucket, table
+        )
+        probe = InfluxTarget(
+            lambda path: pusher.influx_get(target, path),
+            lambda flux: pusher.influx_query(target, flux),
+            lambda body: pusher.write(target, body),
+            target.base_url,
+            target.bucket,
+            target.org,
+            marker_table,
+        )
+    verifier = CoverageVerifier(presence)
+    ledger = LedgerDb(settings.history_ledger_db_path)
+    ledger.migrate()
+    engine = HistorySyncEngine(
+        source=gateway,
+        ledger=ledger,
+        catalog=HistoryCatalog(runtime.catalog.entries()),
+        retention=RetentionAdapter(source),
+        verifier=verifier,
+        writer=HistoryWriter(settings),
+        auditor=CoverageAuditor(ledger, probe, verifier),
+        consistency=ConsistencyChecker(ledger, verifier),
+        timezone=lambda: getattr(getattr(app.state, "weather_config", None), "timezone", None)
+        or "UTC",
+        now=runtime.clock.now,
+        sleep=runtime.clock.sleep,
+    )
+
+    def attached(device_id: str) -> int | None:
+        try:
+            return gateway.history_attachment(device_id)
+        except DeviceApiError:
+            return None
+
+    scheduler = HistoryScheduler(
+        engine.run_once,
+        engine.change_token,
+        lambda: list(runtime.devices),
+        attached,
+        runtime.clock.now,
+    )
+    app.state.history_engine = engine
+    app.state.history_scheduler = scheduler
+    reporter = HistoryReporter(
+        ledger,
+        engine,
+        lambda: list(runtime.devices),
+        lambda: getattr(app.state, "gate_store", None),
+    )
+    app.state.history_reporter = reporter
+    status = getattr(app.state, "inbound_status", None)
+    if status is not None:
+        status.history = reporter
+    return scheduler
+
+
 async def _export_loop(runtime: Runtime, parts: _Parts) -> None:
     """Push export; a configuration or runtime fault here must never stop the API."""
     from app.export.pusher import PushExporter
@@ -1159,12 +1262,24 @@ def _lifespan(
             serializer.start()
         start_connections()
 
+        history_scheduler = _history_scheduler(runtime, gateway, app)
+        if history_scheduler is not None and parts.exporter is not None:
+            parts.exporter.set_history(app.state.history_reporter)
+        if history_scheduler is not None and event_exporter is not None:
+            event_exporter.recovered_callbacks.append(
+                lambda: history_scheduler.trigger("tsdb_recovered")
+            )
+        history_started = False
+
         def start_export_task() -> None:
-            nonlocal export_task
+            nonlocal export_task, history_started
             if is_closing():
                 return
             if event_exporter is not None and runtime.settings.db_type is not None:
                 event_exporter.start()
+            if history_scheduler is not None and not history_started:
+                history_started = True
+                tasks.append(asyncio.create_task(history_scheduler.run()))
             if (
                 runtime.settings.db_type is not None
                 and runtime.settings.metrics_export_enabled
@@ -2431,6 +2546,7 @@ def create_app(
         app.include_router(admin_router)
         app.include_router(admin_dispatch_router)
         app.include_router(admin_inbound_router)
+        app.include_router(admin_history_router)
         app.include_router(admin_energy_router)
         app.include_router(admin_energy_verification_router)
         install_ui(app)
