@@ -114,6 +114,25 @@ async def test_admin_first_login_change_and_pat(tmp_path):
     assert restarted.state.admin_desired_settings.influxdb_token.get_secret_value() == "private-influx-token"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fetch_site", "origin", "expected"),
+    [("same-origin", "https://testserver", 200), ("cross-site", "http://testserver", 403),
+     ("same-site", "http://testserver", 403), (None, "https://testserver", 403)],
+)
+async def test_login_csrf_prefers_sec_fetch_site_over_the_proxy_scheme(tmp_path, fetch_site, origin, expected):
+    settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
+    app = create_app(settings)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        csrf = (await client.get("/admin/api/session")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-CSRF-Token": csrf}
+        if fetch_site:
+            headers["Sec-Fetch-Site"] = fetch_site
+        response = await client.post("/admin/api/login", headers=headers,
+                                     json={"username": "admin", "password": app.state.first_start_password})
+    assert response.status_code == expected
+
+
 def test_unchanged_bootstrap_password_is_reissued_on_restart_until_it_is_changed(tmp_path):
     settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
     first = create_app(settings).state.first_start_password

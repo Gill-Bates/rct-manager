@@ -347,7 +347,15 @@ def _public_scheme(request: Request) -> str:
     return request.url.scheme
 
 
+_SAME_ORIGIN_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
 def _same_origin(request: Request) -> bool:
+    # Browsers set Sec-Fetch-Site themselves and scripts cannot forge it, so it does not depend on
+    # the proxy's scheme; Origin/Referer below is the fallback for clients that do not send it.
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site.strip().lower() in _SAME_ORIGIN_FETCH_SITES
     base = f"{_public_scheme(request)}://{request.url.netloc}"
     origin = request.headers.get("origin")
     if origin:
