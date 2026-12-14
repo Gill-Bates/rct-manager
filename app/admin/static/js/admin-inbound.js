@@ -15,8 +15,9 @@
   const inboundNumber = (value) => (Number.isFinite(Number(value)) ? new Intl.NumberFormat().format(Number(value)) : 'n/a');
   // One row cell with its column name in data-label for the stacked phone layout.
   function inboundCell(label, text) {
-    const cell = element('td', '', text);
+    const cell = element('td');
     cell.dataset.label = label;
+    cell.append(element('span', 'data-table-stack-value', text));
     return cell;
   }
   function inboundEmptyRow(columns, text) {
@@ -160,7 +161,7 @@
       message: 'The planner will then fetch the records of the extended range that the inverter still holds.',
       confirmLabel: 'Approve',
     });
-    if (!accepted) return;
+    if (!accepted) { button.focus(); return; }
     button.disabled = true;
     try {
       await api('history/approve-extension', { method: 'POST' });
