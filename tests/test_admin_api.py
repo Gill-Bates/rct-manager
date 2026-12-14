@@ -392,7 +392,7 @@ def test_first_start_banner_prints_the_one_time_password():
 
 
 @pytest.mark.asyncio
-async def test_server_prints_the_banner_before_startup_only_on_first_start(tmp_path, capsys):
+async def test_server_prints_a_fresh_banner_on_every_start_until_the_password_is_changed(tmp_path, capsys):
     import asyncio
     import socket
 
@@ -427,7 +427,15 @@ async def test_server_prints_the_banner_before_startup_only_on_first_start(tmp_p
     second_sock = socket.socket()
     second_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     second_sock.bind(("127.0.0.1", port))
-    assert "FIRST START" not in await run_once(second_sock)
+    second = await run_once(second_sock)
+    password = re.compile(r"One-time password:\s+(\S+)")
+    assert password.search(second).group(1) != password.search(first).group(1)
+    store = AdminStore(settings.admin_db_path, "s" * 48)
+    assert store.change_password(password.search(second).group(1), "a much stronger password")
+    third_sock = socket.socket()
+    third_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    third_sock.bind(("127.0.0.1", port))
+    assert "FIRST START" not in await run_once(third_sock)
 
 
 @pytest.mark.asyncio
@@ -962,6 +970,11 @@ async def test_inbound_receive_only_report_sends_nothing(tmp_path):
         profile = report["send_profile"]
         assert profile["profile"] == ["receive_only"] and profile["allowed_frame_classes"] == []
         assert profile["sends_to_inverter"] is False
+        events = report["event_export"]
+        assert events["enabled"] is True and events["spool_enabled"] is True
+        assert events["spool_limit"] == 2_000_000 and events["spool_fill_percent"] == 0.0
+        assert events["export_failing"] is False and events["export_failures"] == 0
+        assert events["spool_failing"] is False
 @pytest.mark.asyncio
 async def test_outbound_report_has_no_gates_and_gate_routes_refuse(tmp_path):
     app = create_app(Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db"))

@@ -212,6 +212,11 @@ class InboundStatus:
             "exported": events.exported,
             "spooled": events.spooled,
             "pending_in_memory": events.pending_in_memory,
+            "spool_limit": events.spool_limit,
+            "spool_fill_percent": events.spool_fill_percent,
+            "export_failing": events.export_failing,
+            "export_failures": events.export_failures,
+            "spool_failing": events.spool_failing,
         }
 
     def report(self, gate_reports: Mapping[GateId, GateReport] | None) -> dict[str, Any]:

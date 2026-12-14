@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 
 QUEUE_CAPACITY = 50_000
 SPOOL_LIMIT = 2_000_000
+SPOOL_WARN_PERCENT = 80.0
+SPOOL_REARM_PERCENT = 70.0
 SPOOL_FLUSH_SECONDS = 1.0
 SPOOL_FLUSH_EVENTS = 500
 EXPORT_BATCH_EVENTS = MAX_LINES_PER_BATCH
@@ -75,6 +77,9 @@ class EventStats:
     spooled: int = 0
     queue: "EventQueue | None" = None
     held: int = 0
+    spool_limit: int = 0
+    export_failures: int = 0
+    spool_failing: bool = False
 
     @classmethod
     def new(cls) -> "EventStats":
@@ -87,6 +92,14 @@ class EventStats:
     @property
     def pending_in_memory(self) -> int:
         return self.queue_length + self.held
+
+    @property
+    def export_failing(self) -> bool:
+        return self.export_failures > 0
+
+    @property
+    def spool_fill_percent(self) -> float:
+        return round(100.0 * self.spooled / self.spool_limit, 1) if self.spool_limit else 0.0
 
 
 class EventQueue:
@@ -235,8 +248,11 @@ class EventExporter:
         self._spool_task: asyncio.Task | None = None
         self._export_task: asyncio.Task | None = None
         self.recovered_callbacks: list[Callable[[], None]] = []
+        self._spool_warned = False
+        self._overflow_warned = False
         if spool is not None:
             self._stats.spooled = spool.count
+            self._stats.spool_limit = spool.limit
 
     def _build_body(self, events: Sequence[TelemetryEvent]) -> str:
         settings = self._settings()
@@ -291,6 +307,7 @@ class EventExporter:
             self._stats.pushes_error += 1
             if exc.retryable or getattr(exc, "auth", False):
                 self._failures += 1
+                self._stats.export_failures = self._failures
                 if self._failures & (self._failures - 1) == 0:
                     log.warning("Event export failed (attempt %d): %s", self._failures, exc)
                 if getattr(exc, "auth", False):
@@ -305,6 +322,7 @@ class EventExporter:
             log.exception("Event export failed unexpectedly")
             self._stats.pushes_error += 1
             self._failures += 1
+            self._stats.export_failures = self._failures
             return _backoff(interval, self._failures)
         if self._failures:
             log.info("Event export recovered after %d failed attempt(s)", self._failures)
@@ -314,6 +332,7 @@ class EventExporter:
                 except Exception:
                     log.exception("Event export recovery callback failed")
         self._failures = 0
+        self._stats.export_failures = 0
         self._stats.pushes_ok += 1
         await self._confirm(exported=True)
         self._waiting_since = None
@@ -332,13 +351,28 @@ class EventExporter:
             except Exception:
                 self._queue.restore_front(batch)
                 self._spool_failures += 1
+                self._stats.spool_failing = True
                 if self._spool_failures & (self._spool_failures - 1) == 0:
                     log.exception("Event spool write failed (attempt %d)", self._spool_failures)
                 raise
             self._spool_failures = 0
+            self._stats.spool_failing = False
             self._stats.spooled = self._spool.count
             if evicted:
                 self._stats.dropped["spool_overflow"] += evicted
+            self._warn_capacity(evicted)
+
+    def _warn_capacity(self, evicted: int) -> None:
+        """Log once per crossing of 80 % fill and once per overflow episode; both re-arm below 70 %."""
+        fill = self._stats.spool_fill_percent
+        if fill < SPOOL_REARM_PERCENT:
+            self._spool_warned = self._overflow_warned = False
+        if evicted and not self._overflow_warned:
+            self._overflow_warned = True
+            log.warning("Event spool is full (%d events): the oldest events are dropped", self._stats.spool_limit)
+        elif fill >= SPOOL_WARN_PERCENT and not self._spool_warned:
+            self._spool_warned = True
+            log.warning("Event spool is %.0f %% full (%d of %d events)", fill, self._stats.spooled, self._stats.spool_limit)
 
     async def _spool_loop(self) -> None:
         last = self._clock.monotonic()

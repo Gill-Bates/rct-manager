@@ -358,6 +358,14 @@ class MetricsExporter:
             [("rct_event_spool_events", _labels(state="spooled"), events.spooled),
              ("rct_event_spool_events", _labels(state="pending_in_memory"), events.pending_in_memory)],
         )  # fmt: skip
+        family(
+            "rct_event_spool_limit", "gauge", "Capacity of the durable event spool; the oldest events are dropped beyond it.",
+            [("rct_event_spool_limit", "", events.spool_limit)],
+        )  # fmt: skip
+        family(
+            "rct_event_export_failing", "gauge", "1 while the event export to the database fails, otherwise 0.",
+            [("rct_event_export_failing", "", int(events.export_failing))],
+        )  # fmt: skip
 
     def _device_families(self, family) -> None:
         name = "rct_device_request_duration_seconds"

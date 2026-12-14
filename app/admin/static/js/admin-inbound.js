@@ -38,10 +38,13 @@
   function eventsText(events) {
     if (!events || !events.enabled) return 'Disabled';
     const dropped = Object.entries(events.dropped || {}).map(([reason, count]) => `${reason} ${inboundNumber(count)}`).join(', ');
-    const spool = events.spool_enabled ? `, spooled ${inboundNumber(events.spooled)}, in memory ${inboundNumber(events.pending_in_memory)}` : '';
+    const fill = events.spool_enabled && events.spool_limit ? ` of ${inboundNumber(events.spool_limit)} (${events.spool_fill_percent} %)` : '';
+    const spool = events.spool_enabled ? `, spooled ${inboundNumber(events.spooled)}${fill}, in memory ${inboundNumber(events.pending_in_memory)}` : '';
+    const state = [events.export_failing ? `export failing (${inboundNumber(events.export_failures)} attempts)` : '',
+      events.spool_failing ? 'spool write failing' : ''].filter(Boolean).join(', ');
     return `Queue ${inboundNumber(events.queue_length)}, exported ${inboundNumber(events.exported)}, `
       + `pushes ok ${inboundNumber(events.pushes_ok)} / failed ${inboundNumber(events.pushes_error)}, `
-      + `dropped ${dropped || 'none'}${spool}`;
+      + `dropped ${dropped || 'none'}${spool}${state ? `; ${state}` : ''}`;
   }
   function profileTexts(profile) {
     if (!profile) return ['n/a', 'n/a'];

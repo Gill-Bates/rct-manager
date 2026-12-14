@@ -370,3 +370,85 @@ async def test_the_spool_writer_runs_without_the_export_loop(clock, tmp_path: Pa
     exporter.start()
     assert len(exporter._tasks) == 2
     await exporter.stop(1.0)
+async def test_spool_fill_warns_once_at_80_percent_and_rearms_below_70(clock, tmp_path: Path, caplog) -> None:
+    spool = EventSpool(tmp_path / "events.db", limit=10)
+    queue = EventQueue()
+    exporter = _exporter(clock, _Sender(), queue=queue, spool=spool)
+    caplog.set_level("WARNING", logger="app.export.events")
+
+    async def push(count: int) -> None:
+        for i in range(count):
+            queue.put(_event(i))
+        await exporter.flush_to_spool()
+
+    await push(7)
+    assert not caplog.records
+    await push(1)
+    await push(1)
+    assert [r.getMessage() for r in caplog.records] == ["Event spool is 80 % full (8 of 10 events)"]
+    spool.delete([row_id for row_id, _ in spool.read(5)])
+    exporter._stats.spooled = spool.count
+    await push(1)
+    await push(5)
+    assert len(caplog.records) == 2
+
+
+async def test_spool_overflow_counts_drops_and_warns_once_per_episode(clock, tmp_path: Path, caplog) -> None:
+    spool = EventSpool(tmp_path / "events.db", limit=5)
+    queue = EventQueue()
+    exporter = _exporter(clock, _Sender(), queue=queue, spool=spool)
+    caplog.set_level("WARNING", logger="app.export.events")
+    for batch in range(3):
+        for i in range(4):
+            queue.put(_event(batch * 4 + i))
+        await exporter.flush_to_spool()
+    stats = queue.stats
+    assert stats.dropped["spool_overflow"] == 7 and stats.spooled == 5
+    assert stats.spool_limit == 5 and stats.spool_fill_percent == 100.0
+    assert [r.getMessage() for r in caplog.records].count("Event spool is full (5 events): the oldest events are dropped") == 1
+    assert [e.value for _, e in spool.read(10)] == [7.0, 8.0, 9.0, 10.0, 11.0]
+
+
+async def test_export_failure_state_is_visible_and_clears_on_recovery(clock, tmp_path: Path) -> None:
+    spool = EventSpool(tmp_path / "events.db")
+    queue = EventQueue()
+    sender = _Sender([PushError("down")])
+    exporter = _exporter(clock, sender, queue=queue, spool=spool)
+    queue.put(_event(1))
+    await exporter.flush_to_spool()
+    await exporter.cycle()
+    clock.advance(10)
+    await exporter.cycle()
+    assert queue.stats.export_failing is True and queue.stats.export_failures == 1
+    clock.advance(200)
+    await exporter.cycle()
+    assert queue.stats.export_failing is False and queue.stats.export_failures == 0
+
+
+async def test_spool_write_failure_sets_and_clears_the_spool_failing_flag(clock, tmp_path: Path) -> None:
+    class _Broken(EventSpool):
+        broken = True
+
+        def append(self, events):
+            if self.broken:
+                raise OSError("disk full")
+            return super().append(events)
+
+    spool = _Broken(tmp_path / "events.db")
+    queue = EventQueue()
+    exporter = _exporter(clock, _Sender(), queue=queue, spool=spool)
+    queue.put(_event())
+    with pytest.raises(OSError):
+        await exporter.flush_to_spool()
+    assert queue.stats.spool_failing is True and len(queue) == 1
+    spool.broken = False
+    await exporter.flush_to_spool()
+    assert queue.stats.spool_failing is False and queue.stats.spooled == 1
+
+
+def test_snapshot_exposes_the_spool_limit_and_the_failing_flag() -> None:
+    stats = EventStats.new()
+    stats.spool_limit, stats.export_failures = 2_000_000, 3
+    text = _snapshot(stats)
+    assert "rct_event_spool_limit 2000000" in text
+    assert "rct_event_export_failing 1" in text

@@ -626,6 +626,8 @@ def _build(
         parts.service.events = stats
         if settings.event_spool_active:
             parts.event_spool = EventSpool(spool_path(settings))
+            stats.spool_limit = parts.event_spool.limit
+            stats.spooled = parts.event_spool.count
     coordinator = ShutdownCoordinator(
         clock,
         grace_seconds=settings.shutdown_grace_seconds,
