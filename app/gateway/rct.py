@@ -74,6 +74,7 @@ from app.scheduling.serializer import AccessSerializer
 from app.scheduling.singleflight import SingleFlight
 from app.security.allowlist import Allowlist
 from app.transport.endpoint import TransportEndpoint
+from app.transport.send_policy import INVERTER_SERIAL_OBJECT_ID
 from app.transport.types import (
     TransactionOrigin,
     TransactionRequest,
@@ -85,7 +86,7 @@ log = logging.getLogger(__name__)
 _HISTORY_TRACE_INTERVAL_SECONDS = 60.0
 MAX_SLAVES = 31  # network ids the plant network can hold (Requirement 18.10)
 _INVERTER_NAME_OBJECT_ID = 0xEBC62737
-_INVERTER_SERIAL_OBJECT_ID = 0x7924ABD9
+_INVERTER_SERIAL_OBJECT_ID = INVERTER_SERIAL_OBJECT_ID
 REFRESH_MAX_PER_CYCLE = 8  # reads per refresh cycle and device (Requirement 17.28)
 REFRESH_FAILURES_CONFIRMED = (
     3  # consecutive failed refresh reads after which a value counts as unanswered

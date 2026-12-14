@@ -47,6 +47,10 @@ class ActionOutcomeUnknown(DeviceApiError):
     code = "action_outcome_unknown"
 
 
+class InboundSendRefused(DeviceApiError):
+    code = "inbound_send_refused"
+
+
 class DeviceMaintenance(DeviceApiError):
     code = "device_maintenance"
 

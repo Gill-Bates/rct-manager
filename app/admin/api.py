@@ -33,6 +33,8 @@ from app.config import (
     MAX_DEVICES,
     Settings,
     TokenRole,
+    TransportMode,
+    listener_signature,
 )
 from app.dispatch.controller import ReconfigurationRejected
 from app.dispatch.models import DispatchState
@@ -46,6 +48,7 @@ from app.gateway.battery_inventory import (
 )
 from app.gateway.cache import CacheFreshness
 from app.gateway.rct_dispatch import RctDispatchGateway
+from app.history.gates import check_gate_dependencies, open_gate_store
 from app.hostnames import strip_ipv6_brackets
 from app.security.client_ip import ClientIpResolver
 from app.security.dependencies import source_address
@@ -139,6 +142,9 @@ _EDITABLE = (
             "devices",
             "bind_address",
             "bind_port",
+            "transport_mode",
+            "inbound_bind_address",
+            "inbound_port",
             "log_level",
             "behind_reverse_proxy",
             "trusted_proxies",
@@ -157,7 +163,15 @@ _EDITABLE = (
 # devices list is applied by that targeted rebuild.
 _DEVICE_LIVE_KEYS = frozenset({"devices"})
 # The one listener per process: applied by a debounced background re-exec after a graceful shutdown.
-_LISTENER_KEYS = frozenset({"bind_address", "bind_port"})
+_LISTENER_KEYS = frozenset(
+    {
+        "bind_address",
+        "bind_port",
+        "transport_mode",
+        "inbound_bind_address",
+        "inbound_port",
+    }
+)
 _LIVE = (
     frozenset(
         {
@@ -195,6 +209,9 @@ _SESSION_ONLY_SETTINGS = frozenset(
         "devices",
         "docs_public",
         "bind_port",
+        "transport_mode",
+        "inbound_bind_address",
+        "inbound_port",
         "log_level",
     }
 )
@@ -643,7 +660,7 @@ def _settings_view(settings: Settings) -> dict[str, Any]:
             result[key] = [device.model_dump(mode="json") for device in value]
         elif key in {"trusted_proxies", "metrics_trusted_sources"}:
             result[key] = [str(item) for item in value]
-        elif key == "bind_address":
+        elif key in {"bind_address", "inbound_bind_address"}:
             result[key] = str(value)
         else:
             result[key] = value
@@ -955,10 +972,12 @@ def _put_settings_locked(
     body: dict[str, Any], request: Request, session: dict | None
 ) -> dict:
     runtime = request.app.state.runtime
-    if _LISTENER_KEYS & set(body):
+    if {"bind_address", "bind_port"} & set(body):
         _check_listener(
             runtime.settings, request.app.state.admin_desired_settings, body
         )
+    if "transport_mode" in body:
+        _check_gates(request.app.state.admin_desired_settings, body)
     write_generation = 0
     with (
         _SETTINGS_LOCK
@@ -1016,8 +1035,7 @@ def _put_settings_locked(
             write_warnings = {"write_restore_pending": pending}
     # The slow live reloads run outside _SETTINGS_LOCK so they cannot stall other settings requests.
     listener_changed = bool(_LISTENER_KEYS & set(body)) and (
-        (updated.bind_address, updated.bind_port)
-        != (runtime.settings.bind_address, runtime.settings.bind_port)
+        listener_signature(updated) != listener_signature(runtime.settings)
     )
     export_failure: HTTPException | None = None
     try:
@@ -1056,6 +1074,23 @@ def _apply_log_level(previous: str, level: str) -> None:
     log.info("Log level changing from %s to %s", previous, level)
     logging.getLogger().setLevel(level)
     log.info("Log level is now %s", level)
+
+
+def _check_gates(desired: Settings, body: dict[str, Any]) -> None:
+    """Refuse a mode switch that a no_go gate rules out, before anything is saved."""
+    try:
+        candidate = Settings.model_validate({**desired.model_dump(), **body})
+    except ValidationError:
+        return  # the model validation of the merge reports the malformed value
+    if candidate.transport_mode is not TransportMode.INBOUND:
+        return
+    try:
+        check_gate_dependencies(candidate, open_gate_store(candidate))
+    except ConfigError as exc:
+        raise HTTPException(
+            409,
+            str(exc.context.get("detail", "A hardware gate rules this setting out.")),
+        ) from exc
 
 
 def _check_listener(running: Settings, desired: Settings, body: dict[str, Any]) -> None:

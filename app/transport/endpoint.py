@@ -16,12 +16,13 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from app.clock import Clock
-from app.config import DeviceKey, EndpointKey
+from app.config import DeviceKey, EndpointKey, TransportMode
 from app.errors import (
     DeviceApiError,
     DeviceMaintenance,
     DeviceTimeout,
     DeviceUnreachable,
+    InboundSendRefused,
 )
 from app.protocol.frames import Frame, encode_frame
 from app.protocol.stream import StreamParser
@@ -31,6 +32,7 @@ from app.transport.demux import Demultiplexer, PendingTransaction
 from app.transport.noise import CrcLogRateLimiter
 from app.transport.receiver import ArrivalLedger, Receiver, ReceiverExit
 from app.transport.send_gate import SendGate
+from app.transport.send_policy import SendPolicy
 from app.transport.types import SendOutcome, TransactionRequest, TransactionResult
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,17 @@ log = logging.getLogger(__name__)
 _VALUE_READ_COMMANDS = frozenset({Command.READ, Command.READ_M})
 
 type Connector = Callable[[str, int], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
+
+
+async def _no_dial(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    # Guard for inbound endpoints: the dial path must never be reached.
+    raise DeviceUnreachable("no_inbound_session")
+
+
+async def _close_writer(writer: asyncio.StreamWriter) -> None:
+    writer.close()
+    with contextlib.suppress(OSError, TimeoutError):
+        await asyncio.wait_for(writer.wait_closed(), 1.0)
 
 
 class EndpointState(StrEnum):
@@ -75,6 +88,9 @@ class EndpointConfig:
     unexpected_frame_window_seconds: float = 60.0
     bootloader_cooldown_seconds: float = 300.0
     device_ids: tuple[str, ...] = ()  # for log output only
+    mode: TransportMode = TransportMode.OUTBOUND
+    # Inbound only: no received byte for this long closes the session (half-open peers).
+    idle_timeout_seconds: float = 900.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,13 +115,22 @@ class TransportEndpoint:
         *,
         connector: Connector | None = None,
         on_value: Callable[[Frame, FrameKind], None] | None = None,
+        send_policy: SendPolicy | None = None,
     ) -> None:
         self.endpoint_id = endpoint_id
         self._key = key
         self._cfg = config
         self._clock = clock
+        if config.mode is TransportMode.INBOUND and connector is not None:
+            raise ValueError("an inbound endpoint takes no connector")
         # The only asyncio.open_connection call site in the project.
         self._connector: Connector = connector or asyncio.open_connection
+        if config.mode is TransportMode.INBOUND:
+            self._connector = _no_dial
+        self._policy = send_policy or SendPolicy(config.mode)
+        self.peer: str | None = None
+        self.last_close_reason: str | None = None
+        self._idle_task: asyncio.Task[None] | None = None
         self.counters = EndpointCounters()
         # Lives for the whole endpoint, so CRC-warning escalation survives the per-connection
         # StreamParser/Receiver rebuild instead of resetting on every reconnect.
@@ -134,6 +159,10 @@ class TransportEndpoint:
     @property
     def connection_epoch(self) -> int:
         return self._epoch
+
+    @property
+    def send_policy(self) -> SendPolicy:
+        return self._policy
 
     def maintenance(self) -> bool:
         """Vendor-neutral view of the lock state."""
@@ -179,6 +208,8 @@ class TransportEndpoint:
 
     async def start(self) -> None:
         """Try an initial connection; failure is logged and retried lazily by execute()."""
+        if self._cfg.mode is TransportMode.INBOUND:
+            return  # the peer connects to us
         try:
             await self._ensure_connected()
         except DeviceApiError as exc:
@@ -199,6 +230,9 @@ class TransportEndpoint:
         task, self._receiver_task = self._receiver_task, None
         if task is not None:
             task.cancel()
+        idle, self._idle_task = self._idle_task, None
+        if idle is not None:
+            idle.cancel()
         writer, self._writer = self._writer, None
         self._fail_pending(DeviceUnreachable("connection_closed"))
         if writer is not None:
@@ -216,49 +250,83 @@ class TransportEndpoint:
                 await self._drop_connection(DeviceUnreachable("connection_closed"))
             if self._closed:
                 raise DeviceUnreachable("endpoint_closed")
-            try:
-                reader, writer = await asyncio.wait_for(
-                    self._connector(self._key.host, self._key.port), self._cfg.connect_timeout_seconds
-                )
-            except TimeoutError:
-                raise DeviceTimeout("connect_timeout") from None
-            except OSError:
-                raise DeviceUnreachable() from None
-            try:
-                # Part of the connection setup: a failure here must not leave the socket open.
-                self._set_socket_options(writer)
-            except OSError:
-                writer.close()
-                with contextlib.suppress(OSError, TimeoutError):
-                    await asyncio.wait_for(writer.wait_closed(), 1.0)
-                raise DeviceUnreachable("socket_setup_failed") from None
-            # Wrapped synchronously, with no await since obtaining ``reader``, so no chunk that
-            # arrives for this connection ever reaches the parser without a ledger entry.
-            try:
-                ledger = ArrivalLedger(reader, self._clock.monotonic)
-            except RuntimeError:
-                writer.close()
-                with contextlib.suppress(OSError, TimeoutError):
-                    await asyncio.wait_for(writer.wait_closed(), 1.0)
-                raise
-            self._writer = writer
-            self._epoch += 1
-            parser = StreamParser(max_frame_bytes=self._cfg.max_frame_bytes)
-            self._parser = parser
-            self._read_timeouts_in_a_row = 0
-            receiver = Receiver(
-                parser=parser,
-                demux=self._demux,
-                counters=self.counters,
-                monotonic=self._clock.monotonic,
-                now=self._clock.now,
-                max_frame_bytes=self._cfg.max_frame_bytes,
-                unexpected_limit=self._cfg.unexpected_frame_limit,
-                unexpected_window_seconds=self._cfg.unexpected_frame_window_seconds,
-                on_bootloader=self._on_bootloader,
-                crc_log=self._crc_log,
+            if self._cfg.mode is TransportMode.INBOUND:
+                raise DeviceUnreachable("no_inbound_session")
+            reader, writer = await self._dial()
+            await self._install(reader, writer)
+
+    async def attach(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: str) -> None:
+        """Install an accepted inbound session; an existing one is replaced (newest wins)."""
+        if self._cfg.mode is not TransportMode.INBOUND:
+            raise RuntimeError("attach is only available in inbound mode")
+        async with self._connect_lock:
+            if self._closed:
+                await _close_writer(writer)
+                raise DeviceUnreachable("endpoint_closed")
+            if self._writer is not None:
+                log.info("Session of %s replaced by a new one from %s", self.endpoint_id, peer)
+                await self._drop_connection(DeviceUnreachable("session_replaced"))
+            self.peer = peer
+            await self._install(reader, writer)
+
+    async def _dial(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        try:
+            return await asyncio.wait_for(
+                self._connector(self._key.host, self._key.port), self._cfg.connect_timeout_seconds
             )
-            self._receiver_task = asyncio.create_task(self._receive(receiver, reader, writer, ledger))
+        except TimeoutError:
+            raise DeviceTimeout("connect_timeout") from None
+        except OSError:
+            raise DeviceUnreachable() from None
+
+    async def _install(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            # Part of the connection setup: a failure here must not leave the socket open.
+            self._set_socket_options(writer)
+        except OSError:
+            await _close_writer(writer)
+            raise DeviceUnreachable("socket_setup_failed") from None
+        # Wrapped synchronously, with no await since obtaining ``reader``, so no chunk that
+        # arrives for this connection ever reaches the parser without a ledger entry.
+        try:
+            ledger = ArrivalLedger(reader, self._clock.monotonic)
+        except RuntimeError:
+            await _close_writer(writer)
+            raise
+        self._writer = writer
+        self._epoch += 1
+        parser = StreamParser(max_frame_bytes=self._cfg.max_frame_bytes)
+        self._parser = parser
+        self._read_timeouts_in_a_row = 0
+        receiver = Receiver(
+            parser=parser,
+            demux=self._demux,
+            counters=self.counters,
+            monotonic=self._clock.monotonic,
+            now=self._clock.now,
+            max_frame_bytes=self._cfg.max_frame_bytes,
+            unexpected_limit=self._cfg.unexpected_frame_limit,
+            unexpected_window_seconds=self._cfg.unexpected_frame_window_seconds,
+            on_bootloader=self._on_bootloader,
+            crc_log=self._crc_log,
+        )
+        self._receiver_task = asyncio.create_task(self._receive(receiver, reader, writer, ledger))
+        if self._cfg.mode is TransportMode.INBOUND:
+            self._idle_task = asyncio.create_task(self._watch_idle(ledger, writer))
+
+    async def _watch_idle(self, ledger: ArrivalLedger, writer: asyncio.StreamWriter) -> None:
+        idle = self._cfg.idle_timeout_seconds
+        started = self._clock.monotonic()
+        while (
+            remaining := max(started, ledger.last_arrival or started)
+            + idle
+            - self._clock.monotonic()
+        ) > 0:
+            await self._clock.sleep(remaining)
+        if self._writer is writer:  # not already replaced or closed
+            log.info("Session of %s ended: no bytes received for %.0f s", self.endpoint_id, idle)
+            self._idle_task = None
+            await self._drop_connection(DeviceUnreachable("idle_timeout"))
 
     @staticmethod
     def _set_socket_options(writer: asyncio.StreamWriter) -> None:
@@ -309,6 +377,12 @@ class TransportEndpoint:
 
     async def _drop_connection(self, error: DeviceApiError) -> None:
         writer, self._writer = self._writer, None
+        if writer is not None:
+            self.last_close_reason = error.code
+        idle = self._idle_task
+        if idle is not None and idle is not asyncio.current_task():
+            self._idle_task = None
+            idle.cancel()
         self._demux.clear_periodic()
         self._demux.clear_ambiguous()
         self._demux.flush_unsolicited_log()
@@ -366,6 +440,17 @@ class TransportEndpoint:
                 self._lock_reason = self._locked_until = None
             return result
 
+    async def _isolate(self, request: TransactionRequest, reason: str) -> TransactionResult | None:
+        """Isolate a late answer: outbound reconnects, inbound closes the session and fails."""
+        await self._drop_connection(DeviceUnreachable(reason))
+        if self._cfg.mode is TransportMode.INBOUND:
+            return self._fail(request, DeviceUnreachable(reason))
+        try:
+            await self._ensure_connected()
+        except DeviceApiError as exc:
+            return self._fail(request, exc)
+        return None
+
     async def _attempt(self, request: TransactionRequest, response_timeout: float | None) -> TransactionResult:
         try:
             await self._ensure_connected()
@@ -374,11 +459,9 @@ class TransportEndpoint:
         if self._read_timeouts_in_a_row and request.frame.command in WRITE_COMMANDS:
             # A write is acknowledged by any response for its object; a late answer to the missed
             # read must not count as that acknowledgement, so the write starts on a fresh connection.
-            await self._drop_connection(DeviceUnreachable("unanswered_read_before_write"))
-            try:
-                await self._ensure_connected()
-            except DeviceApiError as exc:
-                return self._fail(request, exc)
+            failed = await self._isolate(request, "unanswered_read_before_write")
+            if failed is not None:
+                return failed
         frame = request.frame
         if frame.command in _VALUE_READ_COMMANDS and self._demux.is_ambiguous(frame.plant_address, frame.object_id):
             # The protocol has no transaction id: a late answer to the earlier unanswered read of
@@ -392,11 +475,15 @@ class TransportEndpoint:
                 frame.command,
                 request.origin.name,
             )
-            await self._drop_connection(DeviceUnreachable("unanswered_read_of_same_object"))
-            try:
-                await self._ensure_connected()
-            except DeviceApiError as exc:
-                return self._fail(request, exc)
+            if (failed := await self._isolate(request, "unanswered_read_of_same_object")) is not None:
+                return failed
+        try:
+            self._policy.check(frame, self._epoch)
+        except InboundSendRefused as exc:
+            # Refused before the Commit_Point: not a device failure, so no failure counters.
+            self.counters.send_refused += 1
+            self.counters_for(request.device_key).send_refused += 1
+            return TransactionResult(SendOutcome(False, None, exc), error=exc)
         writer = self._writer
         assert writer is not None
         future: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()

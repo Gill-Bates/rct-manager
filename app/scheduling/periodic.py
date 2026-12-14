@@ -17,11 +17,11 @@ from app.protocol.types import Command, DataType
 from app.protocol.values import decode_value, encode_value
 from app.scheduling.serializer import AccessSerializer
 from app.transport.endpoint import EndpointState, TransportEndpoint
+from app.transport.send_policy import PAS_PERIOD_OBJECT_ID
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame
 
 log = logging.getLogger(__name__)
 
-PAS_PERIOD_OBJECT_ID = 0x9C8FE559
 SYSTEM_WRITABLE_OBJECT_IDS: frozenset[int] = frozenset({PAS_PERIOD_OBJECT_ID})
 MAX_PERIODIC_PER_DEVICE = 64
 RETRY_BASE_SECONDS = 10.0  # after a failed setup: 10, 20, 40 ... seconds up to the cap

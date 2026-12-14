@@ -19,6 +19,7 @@ from app.admin.store import AdminStore
 from app.api import server
 from app.api.restart import BackgroundRestart, _current_listener_holds, in_container, probe_listener
 from app.errors import ReconfigurationBuildError
+from app.history.gates import GateId, GateState, open_gate_store
 from tests.api_helpers import admin_session_headers, make_settings, running_app
 
 PASSWORD = "a much stronger password"
@@ -177,6 +178,40 @@ async def test_unbindable_listener_is_refused_and_nothing_changes(tmp_path):
         assert h.app.state.admin_store.get("operator_settings").get("bind_port") != busy
         await asyncio.sleep(0.2)
         assert calls == []
+
+
+async def test_transport_mode_change_restarts_and_inbound_port_only_counts_in_inbound_mode(tmp_path):
+    peers = {
+        "inbound_allowed_peers": ["192.0.2.0/24"],
+        "history_ledger_db_path": tmp_path / "rct-history.db",
+    }
+    async with _admin(tmp_path, **peers) as (h, headers):
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        port = (await _put(h, headers, {"inbound_port": _free_port()})).json()
+        assert port["applying"] is False  # the inbound listener does not exist in outbound mode
+        switched = await _put(h, headers, {"transport_mode": "inbound"})
+        assert switched.status_code == 200 and switched.json()["applying"] is True
+        await asyncio.sleep(0.3)
+        assert calls == ["restart"]
+
+
+async def test_inbound_switch_is_refused_while_a_gate_rules_a_setting_out(tmp_path):
+    ledger = tmp_path / "rct-history.db"
+    extra = {
+        "inbound_allowed_peers": ["192.0.2.0/24"],
+        "db_type": "questdb",
+        "questdb_hostname": "localhost",
+        "history_sync_enabled": True,
+        "history_ledger_db_path": ledger,
+    }
+    async with _admin(tmp_path, **extra) as (h, headers):
+        gates = open_gate_store(h.app.state.admin_desired_settings)
+        gates.set(GateId.G3, GateState.NO_GO, "alice")
+        before = h.app.state.admin_desired_settings
+        refused = await _put(h, headers, {"transport_mode": "inbound"})
+        assert refused.status_code == 409 and "G3" in refused.json()["detail"]
+        assert h.app.state.admin_desired_settings == before
 
 
 async def test_settings_view_tells_the_ui_whether_the_service_runs_in_a_container(tmp_path, monkeypatch):

@@ -58,7 +58,13 @@ from app.api.runtime import READY_STATES, Runtime
 from app.catalog.base import is_numeric
 from app.catalog.registry import RegistryCatalog
 from app.clock import Clock, SystemClock
-from app.config import DeviceEntry, Settings, url_host
+from app.config import (
+    DeviceEntry,
+    Settings,
+    TransportMode,
+    listener_signature,
+    url_host,
+)
 from app.dispatch.capabilities import (
     CapabilityRecord,
     CapabilityRegistry,
@@ -82,6 +88,7 @@ from app.gateway.energy_readings import RctEnergyReadings
 from app.gateway.live_charge_limit import RctLiveChargeLimitProvider
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
+from app.history.gates import check_gate_dependencies, open_gate_store
 from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
@@ -502,6 +509,8 @@ def _build(
         slave_stable_reads=settings.slave_discovery_stable_reads,
         slave_max_reads=settings.slave_discovery_max_reads,
     )
+    if settings.transport_mode is TransportMode.INBOUND:
+        check_gate_dependencies(settings, open_gate_store(settings))
     parts = _Parts()
     periodic_names = _effective_periodic_names(settings, catalog, selected_exposed)
     graph = _build_device_graph(
@@ -2120,10 +2129,7 @@ def create_app(
 
     def _listener_differs() -> bool:
         desired, running = app.state.admin_desired_settings, app.state.runtime.settings
-        return (desired.bind_address, desired.bind_port) != (
-            running.bind_address,
-            running.bind_port,
-        )
+        return listener_signature(desired) != listener_signature(running)
 
     app.state.background_restart = BackgroundRestart(
         _restart_listener, needed=_listener_differs

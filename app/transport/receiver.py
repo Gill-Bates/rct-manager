@@ -59,12 +59,14 @@ class ArrivalLedger:
         # (arrival, absolute offset one past the chunk's last byte), oldest first.
         self._chunks: deque[tuple[float, int]] = deque()
         self._fed = 0
+        self.last_arrival: float | None = None  # idle watch of an inbound session
         original = reader.feed_data
 
         def tracked_feed_data(data: bytes) -> None:
             if data:
                 self._fed += len(data)
-                self._chunks.append((monotonic(), self._fed))
+                self.last_arrival = monotonic()
+                self._chunks.append((self.last_arrival, self._fed))
             original(data)
 
         try:
