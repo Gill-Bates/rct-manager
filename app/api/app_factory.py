@@ -88,6 +88,7 @@ from app.gateway.energy_readings import RctEnergyReadings
 from app.gateway.live_charge_limit import RctLiveChargeLimitProvider
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
+from app.gateway.sample_sink import CompositeSampleSink
 from app.history.gates import check_gate_dependencies, open_gate_store
 from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
@@ -2075,7 +2076,7 @@ def create_app(
             )
             or "UTC",
         )
-        gateway.set_sample_sink(consumption_historian.sink)
+        gateway.set_sample_sink(CompositeSampleSink([consumption_historian.sink]))
     app.state.consumption_historian = consumption_historian
     # A service can be registered per device when charging plans are wired into app startup.
     app.state.planning_services = {}

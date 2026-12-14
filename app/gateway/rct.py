@@ -53,7 +53,7 @@ from app.gateway.battery_inventory import (
     CAPACITY_AH_FRESH_SECONDS,
     CAPACITY_AH_METRICS,
 )
-from app.gateway.cache import CacheEntry, CacheFreshness, ValueStore, age_seconds
+from app.gateway.cache import CacheEntry, CacheFreshness, Origin, ValueStore, age_seconds
 from app.gateway.sample_sink import MetricSampleSink
 from app.gateway.vendor import SlaveDiscovery, TransportInfo
 from app.observability.stats import Histogram
@@ -193,6 +193,7 @@ class RctGateway:
         )  # one write+readback per object id
         self._devices: dict[str, DeviceBinding] = {}
         self._by_address: dict[tuple[EndpointKey, int | None], str] = {}
+        self._unknown_objects: dict[str, int] = {}
         cache.extend_ttl_when(self._fresh_window)
         self._refresh_attempts: dict[tuple[str, str], float] = {}
         self._refresh_failures: dict[tuple[str, str], int] = (
@@ -600,14 +601,22 @@ class RctGateway:
     def value_sink(
         self, endpoint_key: EndpointKey
     ) -> Callable[[Frame, FrameKind], None]:
-        """Endpoint callback: periodic values go into the cache; transaction replies are read-path only."""
+        """Endpoint callback: periodic and pushed values go into the cache; transaction replies are read-path only."""
 
         def sink(frame: Frame, kind: FrameKind) -> None:
-            if kind is not FrameKind.PERIODIC_VALUE:
+            if kind is FrameKind.PERIODIC_VALUE:
+                origin: Origin = "periodic"
+            elif kind is FrameKind.UNSOLICITED_VALUE:
+                origin = "push"
+            else:
                 return  # a write acknowledgement must never populate the cache (Requirement 9.13)
             device_id = self._by_address.get((endpoint_key, frame.plant_address))
+            if device_id is None:
+                return
             entry = self._catalog.entry_by_object_id(frame.object_id)
-            if device_id is None or entry is None or entry.is_compound:
+            if entry is None or entry.is_compound:
+                if origin == "push":
+                    self._unknown_objects[device_id] = self._unknown_objects.get(device_id, 0) + 1
                 return
             try:
                 value = self._decode(entry, frame.payload)
@@ -622,7 +631,7 @@ class RctGateway:
                 value,
                 measured_at=measured_at,
                 received_monotonic=self._clock.monotonic(),
-                origin="periodic",
+                origin=origin,
             )
             # Passive, non-blocking fan-out AFTER the cache update: an observer failure must never
             # stop the cache from being filled nor damage the connection (Requirement: fail-safe).
@@ -1271,6 +1280,10 @@ class RctGateway:
 
     def set_allowlist(self, allowlist: Allowlist) -> None:
         self._allowlist = allowlist
+
+    def unknown_objects(self, device_id: str) -> int:
+        """Pushed values dropped for an unknown or compound object id (inbound mode)."""
+        return self._unknown_objects.get(device_id, 0)
 
     def set_sample_sink(self, sink: MetricSampleSink | None) -> None:
         """Install (or clear) the passive observer the periodic value_sink notifies after the cache."""

@@ -231,3 +231,70 @@ def test_cache_fields_are_consistent(
         assert outcome.age_seconds == pytest.approx(waited)
     else:
         assert isinstance(outcome, DeviceUnreachable)
+
+
+async def _push_gateway() -> tuple:
+    from app.gateway.sample_sink import CompositeSampleSink
+    from app.transport.endpoint import TransportMode
+
+    clock = AutoClock()
+    catalog = RegistryCatalog.from_file(_REGISTRY)
+    cache = MemoryCache(60, 60)
+    gateway = RctGateway(catalog, cache, clock, Allowlist({}, catalog))
+    device = DeviceEntry(device_id="inv1", host="10.0.0.5")
+    endpoint = TransportEndpoint(
+        "endpoint-1", device.key.endpoint, EndpointConfig(mode=TransportMode.INBOUND), clock
+    )
+    serializer = AccessSerializer(endpoint, gateway.handler(endpoint), cache_hit=gateway.cache_hit)
+    gateway.add_device(DeviceBinding(device, endpoint, serializer))
+    return gateway, cache, catalog, device, CompositeSampleSink
+
+
+# Feature: inbound-push-gateway, Property 17: a failing sink never stops cache or the other sinks
+@settings(max_examples=100, deadline=None)
+@given(failing=st.lists(st.booleans(), min_size=1, max_size=5))
+def test_pushed_value_reaches_cache_and_every_healthy_sink(failing: list[bool]) -> None:
+    from app.protocol.frames import Frame
+    from app.protocol.types import Command, FrameKind
+
+    class Sink:
+        def __init__(self, fail: bool) -> None:
+            self.fail = fail
+            self.seen: list[tuple[str, str, float]] = []
+
+        def sample(self, device_id, metric_name, value, measured_at) -> None:
+            if self.fail:
+                raise RuntimeError("sink down")
+            self.seen.append((device_id, metric_name, value))
+
+    async def scenario() -> None:
+        gateway, cache, catalog, device, composite = await _push_gateway()
+        sinks = [Sink(f) for f in failing]
+        gateway.set_sample_sink(composite(sinks))
+        entry = catalog.object_entry("battery_power")
+        payload = encode_value(DataType.FLOAT, 1.5)
+        gateway.value_sink(device.key.endpoint)(
+            Frame(Command.RESPONSE, entry.object_id, payload, None), FrameKind.UNSOLICITED_VALUE
+        )
+        cached = cache.get(("inv1", "battery_power"))
+        assert cached is not None and cached.origin == "push" and cached.value == pytest.approx(1.5)
+        for sink in sinks:
+            assert sink.seen == ([] if sink.fail else [("inv1", "battery_power", pytest.approx(1.5))])
+
+    asyncio.run(scenario())
+
+
+def test_pushed_unknown_object_is_counted_and_dropped() -> None:
+    from app.protocol.frames import Frame
+    from app.protocol.types import Command, FrameKind
+
+    async def scenario() -> None:
+        gateway, _cache, _catalog, device, _ = await _push_gateway()
+        sink = gateway.value_sink(device.key.endpoint)
+        sink(Frame(Command.RESPONSE, 0x12345678, b"\x00\x00\x00\x00", None), FrameKind.UNSOLICITED_VALUE)
+        assert gateway.unknown_objects("inv1") == 1
+        # A periodic frame for an unknown id keeps its old silent drop and is not counted.
+        sink(Frame(Command.RESPONSE, 0x12345678, b"\x00\x00\x00\x00", None), FrameKind.PERIODIC_VALUE)
+        assert gateway.unknown_objects("inv1") == 1
+
+    asyncio.run(scenario())

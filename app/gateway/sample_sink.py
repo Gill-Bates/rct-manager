@@ -13,10 +13,14 @@ optimizer, admin or dispatch packages. The sink must do only very light, non-blo
 real I/O belongs behind a decoupling mechanism the concrete observer owns.
 """
 
+import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
 from app.protocol.values import ScalarValue
+
+log = logging.getLogger(__name__)
 
 
 class MetricSampleSink(Protocol):
@@ -34,3 +38,23 @@ class MetricSampleSink(Protocol):
         value: ScalarValue,
         measured_at: datetime,
     ) -> None: ...
+
+
+class CompositeSampleSink:
+    """Fans one sample out to several sinks; a raising sink never stops the others (Requirement 11.3)."""
+
+    def __init__(self, sinks: Sequence[MetricSampleSink]) -> None:
+        self._sinks = tuple(sinks)
+
+    def sample(
+        self,
+        device_id: str,
+        metric_name: str,
+        value: ScalarValue,
+        measured_at: datetime,
+    ) -> None:
+        for sink in self._sinks:
+            try:
+                sink.sample(device_id, metric_name, value, measured_at)
+            except Exception:
+                log.debug("Sample sink %r failed for %s", sink, metric_name, exc_info=True)

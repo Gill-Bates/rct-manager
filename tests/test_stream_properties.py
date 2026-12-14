@@ -326,3 +326,71 @@ def test_unexpected_non_response_frames_still_force_a_reconnect() -> None:
     exit_reason, counters = _run_receiver([Frame(Command.READ, 0x6974798A + i) for i in range(51)])
     assert exit_reason is ReceiverExit.UNEXPECTED_FLOOD
     assert counters.flood_in_window(10.0, 60) == 51
+
+
+# Feature: inbound-push-gateway, Property 11: classification order with the unsolicited policy
+@PROP
+@given(
+    st.sets(st.integers(0, 15), max_size=6),
+    st.sets(st.integers(0, 15), max_size=6),
+    st.one_of(st.none(), st.integers(0, 15)),
+    st.integers(0, 15),
+    st.sampled_from([Command.RESPONSE, Command.LONG_RESPONSE, Command.READ, Command.WRITE]),
+    st.booleans(),
+)
+def test_unsolicited_classification_order(
+    periodic: set[int],
+    ambiguous: set[int],
+    pending_id: int | None,
+    incoming_id: int,
+    command: Command,
+    inbound: bool,
+) -> None:
+    import asyncio
+
+    from app.config import DeviceKey, EndpointKey
+    from app.protocol.types import FrameKind
+    from app.transport.counters import EndpointCounters
+    from app.transport.demux import RESPONSE_COMMANDS, Demultiplexer, PendingTransaction
+
+    async def scenario() -> None:
+        counters = EndpointCounters()
+        demux = Demultiplexer(counters, lambda: 10.0, unsolicited=inbound)
+        key = DeviceKey(EndpointKey("h", 1), None)
+        for oid in periodic:
+            demux.register_periodic(key, oid)
+        for oid in ambiguous:
+            demux.mark_ambiguous(None, oid)
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        if pending_id is not None:
+            demux.pending = PendingTransaction(pending_id, None, 5.0, future)
+        kind = demux.dispatch(Frame(command, incoming_id, b"\x01", None), 10.0)
+        is_response = command in RESPONSE_COMMANDS
+        if is_response and pending_id == incoming_id:
+            assert kind is FrameKind.TRANSACTION_RESPONSE
+        elif is_response and incoming_id in periodic and incoming_id not in ambiguous:
+            assert kind is FrameKind.PERIODIC_VALUE
+        elif inbound and is_response and incoming_id not in ambiguous:
+            assert kind is FrameKind.UNSOLICITED_VALUE
+            assert counters.unexpected_frames == 0
+        else:
+            assert kind is FrameKind.UNEXPECTED and counters.unexpected_frames == 1
+
+    asyncio.run(scenario())
+
+
+# Feature: inbound-push-gateway, Property 12: unsolicited values never count as flood
+@settings(max_examples=100, deadline=None)
+@given(st.integers(1, 300))
+def test_unsolicited_values_do_not_feed_the_flood_window(count: int) -> None:
+    from app.protocol.types import FrameKind
+    from app.transport.counters import EndpointCounters
+    from app.transport.demux import Demultiplexer
+
+    counters = EndpointCounters()
+    demux = Demultiplexer(counters, lambda: 10.0, unsolicited=True)
+    for _ in range(count):
+        kind = demux.dispatch(Frame(Command.RESPONSE, 7, b"\x01", None), 10.0)
+        assert kind is FrameKind.UNSOLICITED_VALUE
+    assert counters.unexpected_frames == 0
+    assert counters.flood_in_window(10.0, 60.0) == 0

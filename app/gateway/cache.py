@@ -15,7 +15,7 @@ from typing import Literal, Protocol
 from app.protocol.values import ScalarValue
 
 type CacheKey = tuple[str, str]  # (device id, metric name)
-type Origin = Literal["transaction", "periodic"]
+type Origin = Literal["transaction", "periodic", "push"]
 
 
 class CacheFreshness(StrEnum):

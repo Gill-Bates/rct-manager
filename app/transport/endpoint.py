@@ -136,7 +136,13 @@ class TransportEndpoint:
         # StreamParser/Receiver rebuild instead of resetting on every reconnect.
         self._crc_log = CrcLogRateLimiter(config.unexpected_frame_window_seconds)
         self._device_counters: dict[DeviceKey, DeviceCounters] = {}
-        self._demux = Demultiplexer(self.counters, clock.monotonic, on_value, self._on_periodic)
+        self._demux = Demultiplexer(
+            self.counters,
+            clock.monotonic,
+            on_value,
+            self._on_periodic,
+            unsolicited=config.mode is TransportMode.INBOUND,
+        )
         self._gate = SendGate(config.min_interval, clock, config.send_timeout_seconds)
         self._writer: asyncio.StreamWriter | None = None
         self._receiver_task: asyncio.Task[None] | None = None

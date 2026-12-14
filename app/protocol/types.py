@@ -69,4 +69,5 @@ class StructKind(StrEnum):
 class FrameKind(StrEnum):
     TRANSACTION_RESPONSE = "transaction_response"
     PERIODIC_VALUE = "periodic_value"
+    UNSOLICITED_VALUE = "unsolicited_value"  # inbound mode only: a response nobody asked for
     UNEXPECTED = "unexpected"
