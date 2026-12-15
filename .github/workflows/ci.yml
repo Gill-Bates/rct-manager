@@ -34,3 +34,6 @@ jobs:
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
+    secrets:
+      # Read access to the private gillbates-* git dependencies; pull requests from forks have none.
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}

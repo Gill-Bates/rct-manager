@@ -1012,8 +1012,6 @@ def _put_settings_locked(
         _check_listener(
             runtime.settings, request.app.state.admin_desired_settings, body
         )
-    if {"transport_mode", "db_type"} & set(body):
-        _check_tsdb_for_gateway(request.app.state.admin_desired_settings, body)
     if {"transport_mode", "inbound_push_mode"} & set(body):
         _check_gates(request.app.state.admin_desired_settings, body)
     if _INBOUND_KEYS & set(body):
@@ -1081,6 +1079,7 @@ def _put_settings_locked(
     listener_changed = bool(_LISTENER_KEYS & set(body)) and (
         listener_signature(updated) != listener_signature(runtime.settings)
     )
+    pipeline_changed = "db_type" in body and not listener_changed and request.app.state.background_restart.pending()
     export_failure: HTTPException | None = None
     try:
         if changed_export_keys:
@@ -1105,10 +1104,12 @@ def _put_settings_locked(
                 f"listener {updated.bind_address}:{updated.bind_port}",
                 getattr(request.app.state, "loop", None),
             )
+        elif pipeline_changed:
+            request.app.state.background_restart.request("event pipeline", getattr(request.app.state, "loop", None))
     return {
         "settings": _pat_safe_view(updated, session),
         "live": sorted(_LIVE),
-        "applying": listener_changed,
+        "applying": listener_changed or pipeline_changed,
         **write_warnings,
     }
 
@@ -1118,25 +1119,6 @@ def _apply_log_level(previous: str, level: str) -> None:
     log.info("Log level changing from %s to %s", previous, level)
     logging.getLogger().setLevel(level)
     log.info("Log level is now %s", level)
-
-
-def _check_tsdb_for_gateway(desired: Settings, body: dict[str, Any]) -> None:
-    """Refuse a gateway without a TSDB setting, before anything is saved; the model validator is the backstop."""
-    mode = body.get("transport_mode", desired.transport_mode)
-    db_type = body.get("db_type", desired.db_type)
-    if mode != TransportMode.INBOUND or db_type is not None:
-        return
-    if desired.transport_mode is TransportMode.INBOUND:
-        detail = (
-            "The inbound gateway is on and needs its TSDB setting: switch the gateway off "
-            "before removing the TSDB. The previous settings stay active."
-        )
-    else:
-        detail = (
-            "The inbound gateway needs a TSDB setting: configure the TSDB (DB_TYPE and its "
-            "connection parameters) first. The previous settings stay active."
-        )
-    raise HTTPException(409, detail)
 
 
 def _check_gates(desired: Settings, body: dict[str, Any]) -> None:

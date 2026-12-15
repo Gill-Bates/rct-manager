@@ -196,7 +196,8 @@ async def test_login_and_password_change_guesses_are_throttled(booted):
         ).status_code == 429  # even the right one is blocked
     fresh = create_app(_settings(booted[0].admin_db_path.parent))
     async with _client(fresh) as client:
-        login = await _login(client, password)
+        # A restart reissues the unchanged bootstrap password.
+        login = await _login(client, fresh.state.first_start_password)
         csrf = login.json()["csrf_token"]
         codes = []
         for _ in range(8):

@@ -303,6 +303,8 @@ def test_the_gateway_builds_the_durable_event_pipeline_without_the_opt_in_flags(
     assert parts.event_spool is not None
     outbound = _build_parts(tmp_path, **TSDB_SETTINGS)
     assert outbound.event_queue is None and outbound.event_sink is None and outbound.event_spool is None
+    bare = _build_parts(tmp_path, transport_mode="inbound", inbound_allowed_peers=[f"{HOST}/32"])
+    assert bare.event_queue is None and bare.event_sink is None and bare.event_spool is None
 
 
 def _gateway_sink(queue: EventQueue) -> CompositeSampleSink:

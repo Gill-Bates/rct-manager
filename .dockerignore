@@ -12,7 +12,6 @@
 **/.codex/
 **/.kiro/
 **/.worktrees/
-**/uv.lock
 **/.venv/
 **/venv/
 **/.hypothesis/

@@ -1,13 +1,14 @@
 ## [1.2.3] - 2026-xx-xx
 - `New` Optional inbound mode, switched on and configured in the **Inbound Push Gateway** card on the admin TSDB page (no environment variables; saving restarts the service): the inverter connects to the service on port 8899, telemetry it pushes is received without sending anything (`receive_only`), and an optional registered push mode registers periodic reads. Every behaviour that depends on the inverter's channel is unverified on hardware and gated by operator-set hardware gates; keep the port off the internet.
 - `New` Optional event export streams every received sample with its own timestamp into the live table, with an optional durable spool; the at-least-once guarantee applies only to spooled events.
-- `New` The Inbound Push Gateway can only be switched on when a TSDB setting exists (refused by the backend: validator, admin answer 409, rejected sessions); telemetry is buffered durably while the TSDB is unreachable and delivered in order after recovery, with capacity warnings and spool fill in the status. A persisted inbound mode without a TSDB falls back to outbound at startup with an error in the log.
+- `New` While a TSDB is configured and unreachable, the Inbound Push Gateway buffers telemetry durably and delivers it in order after recovery, with capacity warnings and spool fill in the status; without a TSDB setting the gateway runs on the live cache only.
 - `New` Optional history synchronisation copies the native logger series into a separate dataset with a coverage ledger, retention handling, audits and an admin **History** table.
 - `Security` The Inbound Push Gateway settings are session-only: API tokens can neither read nor change them. `TRANSPORT_MODE` and `INBOUND_*` are ignored with a startup warning.
 - `New` The admin dashboard shows an **Inbound Gateway** card; device hosts are labelled **Source IP address** in inbound mode.
 - `Security` The published image is rescanned weekly for known vulnerabilities, and the release and CI gates now lint the container entrypoint and build scripts with ShellCheck.
 - `Fix` The charging plan header no longer shows a separate preview note; the Dry-Run state stays visible in the card title.
 - `Fix` Updated the Markdown renderer dependency to 3.11.3.
+- `Change` The private protocol package `gillbates-rct-protocol` is pinned by git tag and locked in `uv.lock`; CI, the Docker build and local setup install it with uv and need read access to the private `Gill-Bates/python-libraries` repository (`RELEASE_TOKEN`, BuildKit secret `python_libraries_token`).
 - `Change` RCT Manager now requires Python 3.14; the Docker image is based on `python:3.14-slim`.
 
 

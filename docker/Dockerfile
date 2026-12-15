@@ -9,21 +9,31 @@ SHELL ["/bin/sh", "-eu", "-c"]
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
 
-# Resolved from pyproject.toml's [project].dependencies at build time,
-# deliberately unpinned: every build installs the newest release of each
-# dependency ("latest is greatest"). Two architecture builds started minutes
-# apart can therefore resolve different transitive versions; release.yml's
-# cross-arch parity check is the backstop that catches it, not a lock file.
-# The application code stays in /app with its packaged catalog, administration
-# templates and assets - only the dependency list is needed here, so only
-# pyproject.toml is copied into this stage.
-COPY pyproject.toml ./
-RUN --mount=type=cache,target=/root/.cache/pip \
-    python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip \
-    && python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]))' > requirements.txt \
-    && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
-    && /opt/venv/bin/pip check
+# uv.lock is the dependency manifest and pins every package, so the image installs
+# what CI tested; only the runtime dependencies are installed (no extras, no project).
+# The gillbates-* entries are git-pinned packages of the private Gill-Bates/python-libraries
+# repository. The token is a BuildKit secret
+# (`docker build --secret id=python_libraries_token,env=RELEASE_TOKEN`), never ARG/ENV, so it
+# stays out of layers and image history. It reaches git through a credential helper scoped to
+# that repository for the uv call only; git is purged in the same RUN and this stage never
+# reaches the runtime image (only /opt/venv is copied).
+ARG UV_VERSION=0.13.15
+ENV UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=secret,id=python_libraries_token,required=true \
+    apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && pip install --no-cache-dir "uv==${UV_VERSION}" \
+    && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
+       GIT_CONFIG_KEY_0=credential.https://github.com/Gill-Bates/python-libraries.git.helper \
+       GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo "password=$(cat /run/secrets/python_libraries_token)"; }; f' \
+       GIT_CONFIG_KEY_1=credential.useHttpPath GIT_CONFIG_VALUE_1=true \
+       uv sync --locked --no-install-project --no-cache \
+    && /opt/venv/bin/python -c "import gillbates_rct_protocol" \
+    && apt-get purge -y --auto-remove git \
+    && rm -rf /var/lib/apt/lists/*
 
 # --- Runtime stage -----------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime
@@ -48,8 +58,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --from=build /opt/venv /opt/venv
 
 # The service never installs anything at runtime; pip is a scanner-finding magnet.
-RUN /opt/venv/bin/python -m pip uninstall -y pip \
-    && /usr/local/bin/python -m pip uninstall -y pip \
+RUN /usr/local/bin/python -m pip uninstall -y pip \
     && groupadd --gid 10001 rctapi \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rctapi
 

@@ -106,14 +106,12 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 - **Fix:** match the device host to the inverter's source IP, allow the network, open the port on the
   LAN only. See [Inbound Push Gateway](architecture/inbound-gateway.md).
 
-## Inbound gateway refuses to switch on or sessions are rejected
-- **Likely cause:** no TSDB setting (`DB_TYPE` and connection parameters). The backend answers `409`
-  and rejects sessions as `rejected_no_tsdb`; a persisted inbound mode without TSDB falls back to outbound
-  at startup (error in the log).
-- **First check:** `GET /admin/api/inbound` (`tsdb_configured`, `event_export`: `spool_fill_percent`,
-  `export_failing`, `export_failures`) and `rct_event_export_failing`.
-- **Fix:** configure the TSDB on the GUI **TSDB** page first. While the TSDB is unreachable data is
-  buffered and sent after recovery; free the TSDB before the spool (2 000 000 events) overflows.
+## Inbound events pile up in the spool
+- **Likely cause:** the TSDB is unreachable or too slow, so the event export cannot deliver.
+- **First check:** `GET /admin/api/inbound` (`event_export`: `spool_fill_percent`, `export_failing`,
+  `export_failures`) and `rct_event_export_failing`.
+- **Fix:** restore the TSDB. While it is unreachable data is buffered and sent in order after
+  recovery; free the TSDB before the spool (2 000 000 events) overflows and the oldest events are dropped.
 ## Inbound session is silent
 - **Likely cause:** the channel carries no unsolicited telemetry (gate G2 open) or uses another
   framing. `receive_only` sends nothing by design; REST answers `inbound_send_refused` for values

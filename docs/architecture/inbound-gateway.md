@@ -135,12 +135,13 @@ every second or every 500 events, in one committed transaction. A spooled event 
 the database confirmed the write of its batch. After a restart every unconfirmed spooled event is sent
 again. The spool holds at most 2 000 000 events; beyond that the oldest is dropped (`spool_overflow`).
 On an orderly shutdown the queue is flushed into the spool within the shutdown grace period.
-The inbound gateway needs a TSDB setting (`DB_TYPE` and its connection parameters on the GUI **TSDB**
-page); the backend refuses to switch it on without one (admin answer `409`, validator, sessions are
-rejected as `rejected_no_tsdb`), and a persisted inbound mode without a TSDB falls back to outbound at
-startup with an error in the log. A reachable TSDB is not required: while it is down, events stay in
-the spool and are sent in order after recovery. In inbound mode the event export and the durable spool
-are always on (the `EVENT_*` flags apply to outbound mode). The spool writer starts with the listener.
+While a TSDB setting exists (`DB_TYPE` and its connection parameters on the GUI **TSDB** page), the
+event export and the durable spool are on in inbound mode (the `EVENT_*` flags apply to outbound mode).
+A reachable TSDB is not required: while it is down, events stay in the spool and are sent in order
+after recovery. The spool writer starts with the listener. Without a TSDB setting the gateway runs on
+the live cache only: sessions are accepted and REST reads are served, but no event is queued, spooled
+or exported. Adding or removing the TSDB setting while the gateway runs restarts the service in the
+background.
 A warning is logged once when the spool is 80 % full and once per overflow episode; the report shows
 `spool_limit`, `spool_fill_percent`, `export_failing`, `export_failures` and `spool_failing`.
 The live table has no DEDUP keys in QuestDB, so a crash between a confirmed write and the spool

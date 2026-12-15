@@ -249,7 +249,7 @@ def _inbound_settings(tmp_path, **overrides):
         inbound_port=_free_port(),
         inbound_allowed_peers=["127.0.0.0/8"],
         devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=PORT)],
-        **{"db_type": "questdb", "questdb_hostname": "localhost", **overrides},
+        **overrides,
     )
 
 
@@ -267,24 +267,25 @@ async def test_inbound_app_listens_attaches_the_peer_and_never_dials(tmp_path):
         writer.close()
 
 
-async def test_boot_repairs_a_persisted_gateway_without_a_tsdb_setting(tmp_path, caplog):
+async def test_a_persisted_gateway_without_a_tsdb_setting_boots_inbound(tmp_path, caplog):
     store = AdminStore(tmp_path / "rct.db", "s" * 48)
     store.initialize()
     store.put(
         "operator_settings",
-        {"transport_mode": "inbound", "inbound_allowed_peers": ["127.0.0.0/8"], "inbound_port": _free_port()},
+        {"transport_mode": "inbound", "inbound_allowed_peers": ["192.0.2.0/24"], "inbound_port": _free_port()},
     )
     store.close()
     settings = make_settings(
         hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db", history_ledger_db_path=tmp_path / "rct-history.db"
     )
-    with caplog.at_level("ERROR", logger="app.api.app_factory"):
+    with caplog.at_level("ERROR"):
         async with running_app(settings, settle=False) as h:
-            assert h.app.state.inbound_listener is None
-            assert h.app.state.runtime.settings.transport_mode is TransportMode.OUTBOUND
+            listener = h.app.state.inbound_listener
+            assert listener is not None and listener.listening
+            assert h.app.state.runtime.settings.transport_mode is TransportMode.INBOUND
             persisted = h.app.state.admin_store.get("operator_settings")
-            assert persisted["transport_mode"] == "outbound"
-    assert any("no TSDB setting" in r.getMessage() for r in caplog.records)
+            assert persisted["transport_mode"] == "inbound"
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
 async def test_inbound_bind_failure_aborts_the_startup(tmp_path):
     settings = _inbound_settings(tmp_path)
     async with await asyncio.start_server(

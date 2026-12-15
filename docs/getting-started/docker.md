@@ -104,3 +104,15 @@ manual local-build path: it builds `linux/amd64` only, feeds version, git SHA an
 the image labels (the SHA is the build hash `(abc1234)` in the admin footer and startup banner;
 `dev` outside an image) and pushes the `:dev` tag to `giiibates/rct-manager` on Docker Hub by
 default (needs `docker login`; set `IMAGE=` to push elsewhere).
+
+The image installs `uv.lock`, including the private package `gillbates-rct-protocol` from
+`Gill-Bates/python-libraries`. Every build, `docker/build.sh` included, needs a token with read
+access to that repository as the BuildKit secret `python_libraries_token`:
+
+```sh
+export RELEASE_TOKEN=<token-with-read-access>
+docker build --secret id=python_libraries_token,env=RELEASE_TOKEN -f docker/Dockerfile .
+```
+
+The token never enters an image layer. In CI the secret is `RELEASE_TOKEN`; pull requests from
+forks have none, so their runs cannot install the package.

@@ -8,11 +8,15 @@
 
 ## Install
 
+The protocol package `gillbates-rct-protocol` is fetched from the private repository
+`Gill-Bates/python-libraries`, so installing needs `git` with read access to it (for example
+`gh auth setup-git`) and [uv](https://docs.astral.sh/uv/):
+
 ```sh
-python -m pip install -e '.[dev]'
+uv sync --extra dev
 ```
 
-`python -m pip install -e .` installs the runtime dependencies only.
+Plain `uv sync` installs the runtime dependencies only.
 
 ## Configure
 

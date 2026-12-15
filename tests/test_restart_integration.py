@@ -83,7 +83,7 @@ class _Service:
         )
         env_file.chmod(0o600)
         store = AdminStore(tmp_path / "rct.db", SECRET)
-        self.bootstrap_password = store.initialize()
+        store.initialize()
         store.put("operator_settings", {"devices": [{"device_id": "sim", "host": "127.0.0.1", "port": device_port}]})
         store.close()
         drop = set(settings_env_names()) | {"RCT_API_CONTAINER", "RCT_API_RESTARTED_AT", "RCT_API_BOUND_FD"}
@@ -96,6 +96,13 @@ class _Service:
 
     def log(self) -> str:
         return self.log_path.read_text(encoding="utf-8", errors="replace")
+
+    @property
+    def bootstrap_password(self) -> str:
+        # The server reissues the unchanged bootstrap password at start and prints it once.
+        match = re.search(r"One-time password:\s+(\S+)", self.log())
+        assert match, self.log()
+        return match.group(1)
 
     def close(self) -> None:
         _stop(self.proc)

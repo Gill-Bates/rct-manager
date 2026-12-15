@@ -765,13 +765,10 @@ class Settings(BaseSettings):
         return self
 
     @property
-    def tsdb_configured(self) -> bool:
-        """The single predicate for "a TSDB setting exists" (connection parameters are checked by _check_export)."""
-        return self.db_type is not None
-
-    @property
     def event_export_active(self) -> bool:
-        return self.event_export_enabled or self.transport_mode is TransportMode.INBOUND
+        return self.db_type is not None and (
+            self.event_export_enabled or self.transport_mode is TransportMode.INBOUND
+        )
 
     @property
     def event_spool_active(self) -> bool:
@@ -781,11 +778,6 @@ class Settings(BaseSettings):
 
     def _check_inbound(self) -> None:
         if self.transport_mode is TransportMode.INBOUND:
-            if not self.tsdb_configured:
-                raise ValueError(
-                    "TRANSPORT_MODE=inbound requires a TSDB setting (DB_TYPE and its connection "
-                    "parameters, see /ui/tsdb)"
-                )
             if not self.inbound_allowed_peers:
                 raise ValueError(
                     "INBOUND_ALLOWED_PEERS is required for TRANSPORT_MODE=inbound"
@@ -820,7 +812,7 @@ class Settings(BaseSettings):
             )
         if (
             self.event_export_enabled or self.history_sync_enabled
-        ) and not self.tsdb_configured:
+        ) and self.db_type is None:
             raise ValueError(
                 "EVENT_EXPORT_ENABLED and HISTORY_SYNC_ENABLED require DB_TYPE"
             )

@@ -227,12 +227,6 @@ class InboundStatus:
         inbound = settings.transport_mode is TransportMode.INBOUND
         return {
             "transport_mode": settings.transport_mode.value,
-            "tsdb_configured": settings.tsdb_configured,
-            "tsdb_required_reason": (
-                None
-                if settings.tsdb_configured
-                else "The gateway needs a TSDB setting (DB_TYPE and its connection parameters)."
-            ),
             "send_profile": self.send_profile() if inbound else None,
             "listener": self.listener_state(),
             "sessions": {

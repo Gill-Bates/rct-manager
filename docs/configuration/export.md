@@ -31,8 +31,9 @@ metrics stay in the snapshot. With `EVENT_SPOOL_ENABLED=true` events are stored 
 
 The at-least-once guarantee applies only to durably spooled events. Events that are still in the
 memory queue (50 000 events, oldest dropped first) can be lost on a crash, and a repeated write can
-leave duplicates in the QuestDB live table. In inbound mode the event export and the durable spool are always on and the gateway needs a TSDB
-setting; during a TSDB outage events are buffered and sent in order after recovery.
+leave duplicates in the QuestDB live table. In inbound mode with a TSDB setting the event export and the durable spool are on; during a TSDB
+outage events are buffered and sent in order after recovery. Without a TSDB setting nothing is queued
+or exported.
 Queue, drops, spool and pushes are exported as
 `rct_event_*` metrics. Details: [Inbound Push Gateway](../architecture/inbound-gateway.md#export-guarantees).
 

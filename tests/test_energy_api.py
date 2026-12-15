@@ -3289,13 +3289,14 @@ async def test_stored_forecast_data_wakes_the_background_planner(
             _stub_weather_timezone(harness)
             _seed_battery_readings(runtime)
             service = harness.app.state.planning_services["main"]
-            # Observe, never drive: every background recompute result is recorded here.
+            # Observe, never drive: every background recompute is recorded with its start instant.
             results: list = []
             recompute_once = service._recompute_once
 
             async def observed():
+                started = clock.now()
                 plan = await recompute_once()
-                results.append(plan)
+                results.append((started, plan))
                 return plan
 
             service._recompute_once = observed
@@ -3305,7 +3306,7 @@ async def test_stored_forecast_data_wakes_the_background_planner(
 
             # Manual without forecasts: the planner finds nothing and goes back to its long tick.
             await arm(harness, mode="manual")
-            await _eventually(lambda: results and results[-1] is None)
+            await _eventually(lambda: results and results[-1][1] is None)
             headers = await admin_session(harness)
             for path, body in (
                 (SPOT_CONFIG, _spot_body()),
@@ -3330,18 +3331,18 @@ async def test_stored_forecast_data_wakes_the_background_planner(
 
             # After the publication grace an unpublished auction is a failed refresh, not a lost plan.
             # Setting the refresh event stands in for the loop's own wake-up at the pinned time.
-            clock.set(
-                day_ahead_available_from(today + timedelta(days=1)) + PUBLICATION_GRACE
-            )
+            jump = day_ahead_available_from(today + timedelta(days=1)) + PUBLICATION_GRACE
+            clock.set(jump)
             _seed_battery_readings(runtime)
-            computed = len(results)
             harness.app.state.spotmarket_refresh_event.set()
             await _eventually(
                 lambda: "not published"
                 in str(harness.app.state.admin_store.get("spot_refresh_status") or "")
             )
             service.request_recompute()
-            await _eventually(lambda: len(results) > computed)
+            # An earlier wake-triggered recompute may still finish under the old clock and be invalidated.
+            await _eventually(lambda: any(started >= jump for started, _ in results))
+            await _eventually(lambda: service.current_view() is not None)
             assert service.current_view().plan.slots[-1].end == today_end
 
             spot_provider.tomorrow_published = True

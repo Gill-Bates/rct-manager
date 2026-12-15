@@ -38,6 +38,9 @@ jobs:
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
+    secrets:
+      # Read access to the private gillbates-* git dependencies.
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
 
   meta:
     name: Validate release metadata
@@ -289,9 +292,14 @@ jobs:
       # to test, build again to push) would only make the two artefacts
       # likely identical via cache and matching build-args, never provably
       # so; this way there is only one artefact.
+      # The private gillbates-* packages are read through the BuildKit secret
+      # python_libraries_token, never a build arg.
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         with:
+          secret-envs: python_libraries_token=RELEASE_TOKEN
           context: .
           file: docker/Dockerfile
           target: runtime

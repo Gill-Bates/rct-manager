@@ -353,31 +353,6 @@ def test_session_limit_rejects_a_further_peer_and_counts_it() -> None:
     asyncio.run(scenario())
 
 
-def test_peer_is_refused_without_tsdb_setting_and_nothing_is_sent() -> None:
-    async def scenario() -> None:
-        clock = ManualClock()
-        net = FakeNetwork(clock)
-        endpoints = {"10.0.0.1": _endpoint("a", clock)}
-        tsdb = {"configured": False}
-        registry = SessionRegistry(
-            [ip_network("10.0.0.0/24")],
-            endpoints,
-            clock,
-            admit=lambda: tsdb["configured"],
-        )
-        reader, writer = await net.connect("p", 0)
-        refused = await registry.accept(reader, writer, "10.0.0.1")
-        assert refused is AcceptResult.REJECTED_NO_TSDB
-        assert writer.closed
-        assert net.writes == 0
-        assert endpoints["10.0.0.1"].connection_epoch == 0
-        assert registry.counters[AcceptResult.REJECTED_NO_TSDB] == 1
-        tsdb["configured"] = True
-        accepted = await registry.accept(*await net.connect("p", 0), "10.0.0.1")
-        assert accepted is AcceptResult.ACCEPTED
-        for endpoint in endpoints.values():
-            await endpoint.close()
-    asyncio.run(scenario())
 def test_replace_targets_retargets_new_sessions_only() -> None:
     async def scenario() -> None:
         clock = ManualClock()

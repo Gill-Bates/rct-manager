@@ -85,7 +85,8 @@ one inverter endpoint are serialized inside the process.
 ```sh
 git clone https://github.com/Gill-Bates/rct-manager.git
 cd rct-manager
-python -m pip install -e .
+uv sync  # needs git access to the private Gill-Bates/python-libraries repository
+source .venv/bin/activate
 cp settings.env.example settings.env
 python -m app  # or run the container, see Docker
 ```

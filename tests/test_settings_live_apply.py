@@ -14,14 +14,13 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
-from pydantic import ValidationError
 
 from app.admin.store import AdminStore
 from app.api import server
 from app.api.restart import BackgroundRestart, _current_listener_holds, in_container, probe_listener
 from app.errors import ReconfigurationBuildError
 from app.history.gates import GateId, GateState, open_gate_store
-from tests.api_helpers import TSDB_SETTINGS, admin_session_headers, make_settings, running_app
+from tests.api_helpers import admin_session_headers, make_settings, running_app
 
 PASSWORD = "a much stronger password"
 
@@ -34,14 +33,14 @@ def _restore_root_log_level():
 
 
 @contextlib.asynccontextmanager
-async def _admin(tmp_path, **overrides):
+async def _admin(tmp_path, *, settle: bool = True, **overrides):
     settings = make_settings(hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db", **overrides)
     store = AdminStore(settings.admin_db_path, "s" * 48)
     try:
         assert store.change_password(store.initialize(), PASSWORD)  # jobs start without the password gate
     finally:
         store.close()
-    async with running_app(settings, authorize=False) as h:
+    async with running_app(settings, authorize=False, settle=settle) as h:
         yield h, await admin_session_headers(h.client, PASSWORD)
 
 
@@ -153,6 +152,33 @@ async def test_only_listener_settings_trigger_a_restart(tmp_path):
         assert calls == []
 
 
+async def test_a_tsdb_change_while_inbound_restarts_once_for_the_event_pipeline(tmp_path):
+    peers = {
+        "transport_mode": "inbound",
+        "inbound_allowed_peers": ["192.0.2.0/24"],
+        "inbound_port": _free_port(),
+        "history_ledger_db_path": tmp_path / "rct-history.db",
+    }
+    async with _admin(tmp_path, settle=False, **peers) as (h, headers):
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        added = await _put(h, headers, {"db_type": "questdb", "questdb_hostname": "localhost"})
+        assert added.status_code == 200 and added.json()["applying"] is True
+        await asyncio.sleep(0.3)
+        assert calls == ["restart"]
+
+
+async def test_outbound_tsdb_changes_never_restart(tmp_path):
+    async with _admin(tmp_path) as (h, headers):
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        body = {"db_type": "questdb", "questdb_hostname": "localhost"}
+        assert (await _put(h, headers, body)).json()["applying"] is False
+        assert (await _put(h, headers, {"db_type": None})).json()["applying"] is False
+        await asyncio.sleep(0.3)
+        assert calls == []
+
+
 async def test_reverting_the_listener_before_the_timer_fires_cancels_the_restart(tmp_path):
     async with _admin(tmp_path) as (h, headers):
         calls: list[str] = []
@@ -185,7 +211,6 @@ async def test_transport_mode_change_restarts_and_inbound_port_only_counts_in_in
     peers = {
         "inbound_allowed_peers": ["192.0.2.0/24"],
         "history_ledger_db_path": tmp_path / "rct-history.db",
-        **TSDB_SETTINGS,
     }
     async with _admin(tmp_path, **peers) as (h, headers):
         calls: list[str] = []
@@ -217,7 +242,7 @@ async def test_inbound_switch_is_refused_while_a_gate_rules_a_setting_out(tmp_pa
 
 
 async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile_changes(tmp_path):
-    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db", **TSDB_SETTINGS}
+    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
     async with _admin(tmp_path, **ledger) as (h, headers):
         calls: list[str] = []
         _fake_restarter(h.app, calls, debounce=0.05)
@@ -241,7 +266,7 @@ async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile
 
 
 async def test_gateway_switch_without_peers_is_refused_with_the_rule_named(tmp_path):
-    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db", **TSDB_SETTINGS}
+    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
     async with _admin(tmp_path, **ledger) as (h, headers):
         before = h.app.state.admin_desired_settings
         refused = await _put(h, headers, {"transport_mode": "inbound"})
@@ -253,7 +278,6 @@ async def test_gateway_port_equal_to_the_http_port_is_refused(tmp_path):
     peers = {
         "inbound_allowed_peers": ["192.0.2.0/24"],
         "history_ledger_db_path": tmp_path / "rct-history.db",
-        **TSDB_SETTINGS,
     }
     async with _admin(tmp_path, **peers) as (h, headers):
         before = h.app.state.admin_desired_settings
@@ -267,7 +291,6 @@ async def test_registered_push_is_refused_while_gate_g4_is_no_go(tmp_path):
     peers = {
         "inbound_allowed_peers": ["192.0.2.0/24"],
         "history_ledger_db_path": tmp_path / "rct-history.db",
-        **TSDB_SETTINGS,
     }
     async with _admin(tmp_path, **peers) as (h, headers):
         open_gate_store(h.app.state.admin_desired_settings).set(GateId.G4, GateState.NO_GO, "alice")
@@ -364,35 +387,14 @@ def test_failed_reexec_exits_nonzero_so_the_supervisor_restarts(monkeypatch):
     assert server.run_server(app, make_settings()) == 1
 
 
-async def test_inbound_switch_is_refused_without_a_tsdb_setting(tmp_path):
+async def test_inbound_switch_without_a_tsdb_setting_is_saved_and_restarts(tmp_path):
     async with _admin(tmp_path, inbound_allowed_peers=["192.0.2.0/24"]) as (h, headers):
-        before = h.app.state.admin_desired_settings
-        persisted = h.app.state.admin_store.get("operator_settings")
-        refused = await _put(h, headers, {"transport_mode": "inbound"})
-        assert refused.status_code == 409 and "TSDB" in refused.json()["detail"]
-        assert h.app.state.admin_desired_settings == before
-        assert h.app.state.admin_store.get("operator_settings") == persisted
-        assert before.transport_mode.value == "outbound"
-
-
-async def test_tsdb_cannot_be_removed_while_the_gateway_is_on_but_together_with_it(tmp_path):
-    peers = {"inbound_allowed_peers": ["192.0.2.0/24"], **TSDB_SETTINGS}
-    async with _admin(tmp_path, **peers) as (h, headers):
-        _fake_restarter(h.app, [], debounce=0.05)
-        assert (await _put(h, headers, {"transport_mode": "inbound"})).status_code == 200
-        before = h.app.state.admin_desired_settings
-        refused = await _put(h, headers, {"db_type": None})
-        assert refused.status_code == 409 and "switch the gateway off" in refused.json()["detail"]
-        assert h.app.state.admin_desired_settings == before
-        assert before.db_type is not None
-        both = await _put(h, headers, {"transport_mode": "outbound", "db_type": None})
-        assert both.status_code == 200
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        saved = await _put(h, headers, {"transport_mode": "inbound", "inbound_port": _free_port()})
+        assert saved.status_code == 200 and saved.json()["applying"] is True
+        assert h.app.state.admin_desired_settings.transport_mode.value == "inbound"
         assert h.app.state.admin_desired_settings.db_type is None
-
-
-def test_validator_backstops_the_gateway_without_tsdb_in_the_merge(tmp_path):
-    store = AdminStore(tmp_path / "admin.db", "s" * 48)
-    store.initialize()
-    base = make_settings(inbound_allowed_peers=["192.0.2.0/24"])
-    with pytest.raises(ValidationError, match="TSDB"):
-        store.merge_operator_settings(base, {"transport_mode": "inbound"})
+        assert h.app.state.admin_store.get("operator_settings")["transport_mode"] == "inbound"
+        await asyncio.sleep(0.3)
+        assert calls == ["restart"]

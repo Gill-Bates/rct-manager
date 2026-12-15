@@ -8,6 +8,7 @@
 # Release tags and multi-architecture images are built by the release workflow.
 # Usage: docker/build.sh [extra buildx args...]
 # Set IMAGE=my.reg/repo to select another repository.
+# RELEASE_TOKEN must be a token with read access to Gill-Bates/python-libraries (BuildKit secret).
 
 set -euo pipefail
 
@@ -18,6 +19,10 @@ for command in docker git date python3; do
     fi
 done
 
+if [ -z "${RELEASE_TOKEN:-}" ]; then
+    echo "ERROR: RELEASE_TOKEN is not set (read access to the private gillbates-* packages)" >&2
+    exit 1
+fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 IMAGE="${IMAGE:-docker.cirrio.de/rct-manager}"
@@ -50,6 +55,7 @@ docker buildx build \
     --platform linux/amd64 \
     --target runtime \
     --pull \
+    --secret id=python_libraries_token,env=RELEASE_TOKEN \
     --build-arg APP_VERSION="${APP_VERSION}" \
     --build-arg GIT_SHA="${GIT_SHA}" \
     --build-arg BUILD_DATE="${BUILD_DATE}" \

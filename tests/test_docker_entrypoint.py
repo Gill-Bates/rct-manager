@@ -58,8 +58,12 @@ def test_dockerignore_lets_entrypoint_into_the_build_context() -> None:
 
 
 def test_compose_keeps_hardening_and_adds_minimal_capabilities() -> None:
-    text = (DOCKER_DIR / "compose.yaml").read_text(encoding="utf-8")
+    text = (DOCKER_DIR / "docker-compose.yaml").read_text(encoding="utf-8")
     assert "cap_drop:\n      - ALL\n    cap_add:\n      - CHOWN\n      - SETUID\n      - SETGID\n" in text
     assert "DAC_OVERRIDE" not in text.split("cap_add:")[1].split("read_only")[0]
     assert "read_only: true" in text
     assert "no-new-privileges:true" in text
+    # A non-loopback bind is refused without the opt-in; the secret has no default.
+    assert "BIND_ADDRESS: 0.0.0.0" in text and 'ALLOW_NON_LOOPBACK_BIND: "true"' in text
+    assert "HMAC_SECRET: ${HMAC_SECRET:?" in text
+    assert "env_file" not in text

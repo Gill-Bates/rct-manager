@@ -842,8 +842,6 @@ def test_tsdb_gateway_card_mirrors_the_server_inbound_settings_and_applies_expli
     assert "buildApplyBar('gateway', {" in gateway and "export-card" not in gateway
     assert "flushSettings({ sections: ['gateway'] })" in gateway
     assert "confirmAction(" in gateway
-    # The TSDB rule is decided by the server (409 detail shown via messageFrom), never pre-checked here.
-    assert "db_type" not in gateway
     assert "admin-settings-gateway.js" in (ADMIN_DIR / "templates/base.html").read_text(encoding="utf-8")
     assert "renderGatewayCard()" in js
 

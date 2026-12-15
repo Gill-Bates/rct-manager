@@ -90,6 +90,10 @@ class BackgroundRestart:
         self._task: asyncio.Task[None] | None = None
         self.fired = False
 
+    def pending(self) -> bool:
+        """True while the running process differs from the saved settings."""
+        return self._needed()
+
     def request(self, reason: str, loop: asyncio.AbstractEventLoop | None) -> bool:
         """Thread-safe. Arms (or re-arms) the timer; False when no loop is available."""
         if loop is None or loop.is_closed():

@@ -1,11 +1,18 @@
 # Development Setup
 
+The protocol package `gillbates-rct-protocol` comes from the private repository
+`Gill-Bates/python-libraries` and is pinned by git tag in `pyproject.toml`; `uv.lock` pins the rest.
+Installing needs `git`, [uv](https://docs.astral.sh/uv/) and a token with read access to that
+repository (`RELEASE_TOKEN` in CI, BuildKit secret `python_libraries_token` in `docker build`).
+Locally, store git credentials once, for example with `gh auth setup-git`.
+
 ```sh
-python3.14 -m venv .venv
+uv sync --extra dev
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e '.[dev]'
 ```
+
+After a change to the dependencies in `pyproject.toml`, run `uv lock`; CI fails on a stale
+`uv.lock` (`uv sync --locked`). Never edit the lock by hand.
 
 ## Checks
 
@@ -45,7 +52,7 @@ set -a && . ./settings.env && set +a && python -m app
 The docs toolchain is the `docs` extra in `pyproject.toml`:
 
 ```sh
-python -m pip install -e '.[docs]'
+uv sync --extra docs
 mkdocs serve -f docs/mkdocs.yml
 mkdocs build -f docs/mkdocs.yml --strict -d /tmp/rct-site
 ```
@@ -54,7 +61,7 @@ mkdocs build -f docs/mkdocs.yml --strict -d /tmp/rct-site
 
 | Workflow | Purpose |
 | --- | --- |
-| `.github/workflows/ci.yml` | ruff, pytest, actionlint, shellcheck, `docker build --check`, manifest checks |
+| `.github/workflows/ci.yml` | ruff, pytest (installed with `uv sync --locked`, secret `RELEASE_TOKEN`), actionlint, shellcheck, `docker build --check`, manifest checks |
 | `.github/workflows/security.yml` | weekly Trivy rescan of the published `giiibates/rct-manager:latest` image, per platform, read-only |
 | `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan, deploy to GitHub Pages from `main` |
 | `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images, smoke-tests and scans each, publishes a multi-arch manifest to Docker Hub (`giiibates/rct-manager`) with an SBOM and provenance attestation, and creates the GitHub Release |

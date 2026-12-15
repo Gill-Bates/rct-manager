@@ -23,6 +23,7 @@ from app.admin.store import AdminStore
 from app.api.app_factory import create_app
 from app.api.server import first_start_banner
 from app.config import DEVICE_ID_PATTERN, MAX_DEVICES, DeviceEntry, Settings
+from tests.api_helpers import TSDB_SETTINGS
 
 
 def test_admin_host_rule_is_a_plausibility_check() -> None:
@@ -957,7 +958,7 @@ def _inbound_app(tmp_path, **overrides):
         history_ledger_db_path=tmp_path / "rct-history.db", transport_mode="inbound",
         inbound_allowed_peers=["127.0.0.0/8"],
         devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=8899)],
-        **{"db_type": "questdb", "questdb_hostname": "localhost", **overrides})
+        **overrides)
     return create_app(settings)
 async def _ready_session(client, password):
     csrf = await _changed_not_accepted(client, password)
@@ -981,11 +982,10 @@ async def test_inbound_report_marks_features_unverified_and_never_calls_a_sendin
         assert body["devices"][0]["device_id"] == "main" and body["devices"][0]["peer"] is None
 @pytest.mark.asyncio
 async def test_inbound_receive_only_report_sends_nothing(tmp_path):
-    app = _inbound_app(tmp_path)
+    app = _inbound_app(tmp_path, **TSDB_SETTINGS)
     async with _api_client(app) as client:
         await _ready_session(client, app.state.first_start_password)
         report = (await client.get("/admin/api/inbound")).json()
-        assert report["tsdb_configured"] is True and report["tsdb_required_reason"] is None
         profile = report["send_profile"]
         assert profile["profile"] == ["receive_only"] and profile["allowed_frame_classes"] == []
         assert profile["sends_to_inverter"] is False
@@ -994,6 +994,17 @@ async def test_inbound_receive_only_report_sends_nothing(tmp_path):
         assert events["spool_limit"] == 2_000_000 and events["spool_fill_percent"] == 0.0
         assert events["export_failing"] is False and events["export_failures"] == 0
         assert events["spool_failing"] is False
+
+
+@pytest.mark.asyncio
+async def test_inbound_report_without_a_tsdb_has_no_event_pipeline(tmp_path):
+    app = _inbound_app(tmp_path)
+    async with _api_client(app) as client:
+        await _ready_session(client, app.state.first_start_password)
+        report = (await client.get("/admin/api/inbound")).json()
+        assert report["event_export"] == {"enabled": False}
+
+
 @pytest.mark.asyncio
 async def test_outbound_report_has_no_gates_and_gate_routes_refuse(tmp_path):
     app = create_app(Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db"))
@@ -1001,7 +1012,6 @@ async def test_outbound_report_has_no_gates_and_gate_routes_refuse(tmp_path):
         h = await _ready_session(client, app.state.first_start_password)
         body = (await client.get("/admin/api/inbound")).json()
         assert body["transport_mode"] == "outbound" and body["gates"] is None and body["send_profile"] is None
-        assert body["tsdb_configured"] is False and "TSDB" in body["tsdb_required_reason"]
         assert (await client.put("/admin/api/inbound/gates/G1", headers=h, json={"state": "no_go"})).status_code == 409
 @pytest.mark.asyncio
 async def test_gate_go_needs_a_capture_reference_and_a_session(tmp_path):
