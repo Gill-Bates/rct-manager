@@ -19,7 +19,6 @@ from app.admin.store import AdminStore
 from app.api import server
 from app.api.restart import BackgroundRestart, _current_listener_holds, in_container, probe_listener
 from app.errors import ReconfigurationBuildError
-from app.history.gates import GateId, GateState, open_gate_store
 from tests.api_helpers import admin_session_headers, make_settings, running_app
 
 PASSWORD = "a much stronger password"
@@ -33,14 +32,14 @@ def _restore_root_log_level():
 
 
 @contextlib.asynccontextmanager
-async def _admin(tmp_path, *, settle: bool = True, **overrides):
+async def _admin(tmp_path, **overrides):
     settings = make_settings(hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db", **overrides)
     store = AdminStore(settings.admin_db_path, "s" * 48)
     try:
         assert store.change_password(store.initialize(), PASSWORD)  # jobs start without the password gate
     finally:
         store.close()
-    async with running_app(settings, authorize=False, settle=settle) as h:
+    async with running_app(settings, authorize=False) as h:
         yield h, await admin_session_headers(h.client, PASSWORD)
 
 
@@ -152,22 +151,6 @@ async def test_only_listener_settings_trigger_a_restart(tmp_path):
         assert calls == []
 
 
-async def test_a_tsdb_change_while_inbound_restarts_once_for_the_event_pipeline(tmp_path):
-    peers = {
-        "transport_mode": "inbound",
-        "inbound_allowed_peers": ["192.0.2.0/24"],
-        "inbound_port": _free_port(),
-        "history_ledger_db_path": tmp_path / "rct-history.db",
-    }
-    async with _admin(tmp_path, settle=False, **peers) as (h, headers):
-        calls: list[str] = []
-        _fake_restarter(h.app, calls, debounce=0.05)
-        added = await _put(h, headers, {"db_type": "questdb", "questdb_hostname": "localhost"})
-        assert added.status_code == 200 and added.json()["applying"] is True
-        await asyncio.sleep(0.3)
-        assert calls == ["restart"]
-
-
 async def test_outbound_tsdb_changes_never_restart(tmp_path):
     async with _admin(tmp_path) as (h, headers):
         calls: list[str] = []
@@ -205,99 +188,6 @@ async def test_unbindable_listener_is_refused_and_nothing_changes(tmp_path):
         assert h.app.state.admin_store.get("operator_settings").get("bind_port") != busy
         await asyncio.sleep(0.2)
         assert calls == []
-
-
-async def test_transport_mode_change_restarts_and_inbound_port_only_counts_in_inbound_mode(tmp_path):
-    peers = {
-        "inbound_allowed_peers": ["192.0.2.0/24"],
-        "history_ledger_db_path": tmp_path / "rct-history.db",
-    }
-    async with _admin(tmp_path, **peers) as (h, headers):
-        calls: list[str] = []
-        _fake_restarter(h.app, calls, debounce=0.05)
-        port = (await _put(h, headers, {"inbound_port": _free_port()})).json()
-        assert port["applying"] is False  # the inbound listener does not exist in outbound mode
-        switched = await _put(h, headers, {"transport_mode": "inbound"})
-        assert switched.status_code == 200 and switched.json()["applying"] is True
-        await asyncio.sleep(0.3)
-        assert calls == ["restart"]
-
-
-async def test_inbound_switch_is_refused_while_a_gate_rules_a_setting_out(tmp_path):
-    ledger = tmp_path / "rct-history.db"
-    extra = {
-        "inbound_allowed_peers": ["192.0.2.0/24"],
-        "db_type": "questdb",
-        "questdb_hostname": "localhost",
-        "history_sync_enabled": True,
-        "history_ledger_db_path": ledger,
-    }
-    async with _admin(tmp_path, **extra) as (h, headers):
-        gates = open_gate_store(h.app.state.admin_desired_settings)
-        gates.set(GateId.G3, GateState.NO_GO, "alice")
-        before = h.app.state.admin_desired_settings
-        refused = await _put(h, headers, {"transport_mode": "inbound"})
-        assert refused.status_code == 409 and "G3" in refused.json()["detail"]
-        assert h.app.state.admin_desired_settings == before
-
-
-async def test_gateway_settings_round_trip_and_restart_once_the_listener_profile_changes(tmp_path):
-    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
-    async with _admin(tmp_path, **ledger) as (h, headers):
-        calls: list[str] = []
-        _fake_restarter(h.app, calls, debounce=0.05)
-        outbound = await _put(h, headers, {"inbound_capture_enabled": True, "inbound_push_mode": "registered_push"})
-        assert outbound.status_code == 200 and outbound.json()["applying"] is False
-        body = {
-            "transport_mode": "inbound",
-            "inbound_allowed_peers": ["192.0.2.0/24"],
-            "inbound_bind_address": "127.0.0.1",
-            "inbound_port": _free_port(),
-            "inbound_push_mode": "receive_only",
-            "inbound_pas_period_write": False,
-            "inbound_capture_enabled": True,
-        }
-        saved = await _put(h, headers, body)
-        assert saved.status_code == 200 and saved.json()["applying"] is True
-        view = (await h.client.get("/admin/api/settings", headers=headers)).json()["settings"]
-        assert {key: view[key] for key in body} == body
-        await asyncio.sleep(0.3)
-        assert calls == ["restart"]
-
-
-async def test_gateway_switch_without_peers_is_refused_with_the_rule_named(tmp_path):
-    ledger = {"history_ledger_db_path": tmp_path / "rct-history.db"}
-    async with _admin(tmp_path, **ledger) as (h, headers):
-        before = h.app.state.admin_desired_settings
-        refused = await _put(h, headers, {"transport_mode": "inbound"})
-        assert refused.status_code == 400 and "INBOUND_ALLOWED_PEERS" in refused.json()["detail"]
-        assert h.app.state.admin_desired_settings == before
-
-
-async def test_gateway_port_equal_to_the_http_port_is_refused(tmp_path):
-    peers = {
-        "inbound_allowed_peers": ["192.0.2.0/24"],
-        "history_ledger_db_path": tmp_path / "rct-history.db",
-    }
-    async with _admin(tmp_path, **peers) as (h, headers):
-        before = h.app.state.admin_desired_settings
-        port = h.app.state.runtime.settings.bind_port
-        refused = await _put(h, headers, {"transport_mode": "inbound", "inbound_port": port})
-        assert refused.status_code == 409 and "differ from the HTTP port" in refused.json()["detail"]
-        assert h.app.state.admin_desired_settings == before
-
-
-async def test_registered_push_is_refused_while_gate_g4_is_no_go(tmp_path):
-    peers = {
-        "inbound_allowed_peers": ["192.0.2.0/24"],
-        "history_ledger_db_path": tmp_path / "rct-history.db",
-    }
-    async with _admin(tmp_path, **peers) as (h, headers):
-        open_gate_store(h.app.state.admin_desired_settings).set(GateId.G4, GateState.NO_GO, "alice")
-        refused = await _put(
-            h, headers, {"transport_mode": "inbound", "inbound_port": _free_port(), "inbound_push_mode": "registered_push"}
-        )
-        assert refused.status_code == 409 and "G4" in refused.json()["detail"]
 
 
 async def test_settings_view_tells_the_ui_whether_the_service_runs_in_a_container(tmp_path, monkeypatch):
@@ -385,16 +275,3 @@ def test_failed_reexec_exits_nonzero_so_the_supervisor_restarts(monkeypatch):
     monkeypatch.setattr(uvicorn.Server, "serve", fake_serve)
     monkeypatch.setattr(server, "_reexec", broken)
     assert server.run_server(app, make_settings()) == 1
-
-
-async def test_inbound_switch_without_a_tsdb_setting_is_saved_and_restarts(tmp_path):
-    async with _admin(tmp_path, inbound_allowed_peers=["192.0.2.0/24"]) as (h, headers):
-        calls: list[str] = []
-        _fake_restarter(h.app, calls, debounce=0.05)
-        saved = await _put(h, headers, {"transport_mode": "inbound", "inbound_port": _free_port()})
-        assert saved.status_code == 200 and saved.json()["applying"] is True
-        assert h.app.state.admin_desired_settings.transport_mode.value == "inbound"
-        assert h.app.state.admin_desired_settings.db_type is None
-        assert h.app.state.admin_store.get("operator_settings")["transport_mode"] == "inbound"
-        await asyncio.sleep(0.3)
-        assert calls == ["restart"]

@@ -10,7 +10,6 @@ without leaking connections or background tasks across repeated add/remove cycle
 
 import asyncio
 import contextlib
-import socket
 from collections.abc import AsyncIterator
 from unittest.mock import patch
 
@@ -18,8 +17,8 @@ import pytest
 
 from app.admin.battery_diagnostics import BatteryDiagnosticsRecorder
 from app.admin.store import AdminStore
-from app.config import DeviceEntry, TransportMode
-from app.errors import ConfigError, UnknownDevice
+from app.config import DeviceEntry
+from app.errors import UnknownDevice
 from app.gateway.base import DeviceState
 from app.security.tokens import TokenStore
 from app.transport.endpoint import EndpointState
@@ -231,156 +230,3 @@ async def test_repeated_add_remove_cycle_does_not_leak_tasks_or_connections(tmp_
         assert (
             h.net.open_now == baseline_open
         ), "open connection count grew after a second add/remove cycle"
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def _inbound_settings(tmp_path, **overrides):
-    return make_settings(
-        hmac_secret="s" * 48,
-        admin_db_path=tmp_path / "rct.db",
-        history_ledger_db_path=tmp_path / "rct-history.db",
-        transport_mode="inbound",
-        inbound_bind_address="127.0.0.1",
-        inbound_port=_free_port(),
-        inbound_allowed_peers=["127.0.0.0/8"],
-        devices=[DeviceEntry(device_id="main", host="127.0.0.1", port=PORT)],
-        **overrides,
-    )
-
-
-async def test_inbound_app_listens_attaches_the_peer_and_never_dials(tmp_path):
-    settings = _inbound_settings(tmp_path)
-    async with running_app(settings, settle=False) as h:
-        listener = h.app.state.inbound_listener
-        assert listener is not None and listener.listening
-        endpoint = h.runtime.gateway._devices["main"].endpoint
-        _, writer = await asyncio.open_connection(*listener.bind)
-        async with asyncio.timeout(2):
-            while endpoint.connection_epoch != 1:
-                await asyncio.sleep(0.01)
-        assert h.net.connects == 0
-        writer.close()
-
-
-async def test_a_persisted_gateway_without_a_tsdb_setting_boots_inbound(tmp_path, caplog):
-    store = AdminStore(tmp_path / "rct.db", "s" * 48)
-    store.initialize()
-    store.put(
-        "operator_settings",
-        {"transport_mode": "inbound", "inbound_allowed_peers": ["192.0.2.0/24"], "inbound_port": _free_port()},
-    )
-    store.close()
-    settings = make_settings(
-        hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db", history_ledger_db_path=tmp_path / "rct-history.db"
-    )
-    with caplog.at_level("ERROR"):
-        async with running_app(settings, settle=False) as h:
-            listener = h.app.state.inbound_listener
-            assert listener is not None and listener.listening
-            assert h.app.state.runtime.settings.transport_mode is TransportMode.INBOUND
-            persisted = h.app.state.admin_store.get("operator_settings")
-            assert persisted["transport_mode"] == "inbound"
-    assert not [r for r in caplog.records if r.levelname == "ERROR"]
-async def test_inbound_bind_failure_aborts_the_startup(tmp_path):
-    settings = _inbound_settings(tmp_path)
-    async with await asyncio.start_server(
-        lambda r, w: None, "127.0.0.1", settings.inbound_port
-    ):
-        with pytest.raises(ConfigError, match="inbound_bind_failed"):
-            async with running_app(settings, settle=False):
-                pass
-
-
-async def test_outbound_app_starts_no_listener(tmp_path):
-    settings = make_settings(hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
-    async with running_app(settings, settle=False) as h:
-        assert h.app.state.inbound_listener is None
-        assert h.app.state.inbound_registry is None
-
-
-async def test_device_list_change_retargets_the_inbound_registry(tmp_path):
-    settings = _inbound_settings(tmp_path)
-    async with running_app(settings, settle=False) as h:
-        registry = h.app.state.inbound_registry
-        listener = h.app.state.inbound_listener
-        h.runtime.settings = settings.model_copy(
-            update={
-                "devices": [DeviceEntry(device_id="main", host="127.0.0.2", port=PORT)]
-            }
-        )
-        await h.app.state.reconfigure_devices()
-        endpoint = h.runtime.gateway._devices["main"].endpoint
-        _, stale = await asyncio.open_connection(*listener.bind)
-        _, current = await asyncio.open_connection(
-            *listener.bind, local_addr=("127.0.0.2", 0)
-        )
-        async with asyncio.timeout(2):
-            while endpoint.connection_epoch != 1:
-                await asyncio.sleep(0.01)
-        assert registry.counters["rejected_peer"] == 1
-        stale.close()
-        current.close()
-async def test_inbound_receive_only_runs_no_device_job_and_sends_nothing(tmp_path):
-    settings = _inbound_settings(
-        tmp_path, enable_write_support=True, enable_periodic_reads=True
-    )
-    assert settings.enable_write_support is False  # inbound never enables writes
-    async with running_app(settings, settle=False) as h:
-        listener = h.app.state.inbound_listener
-        binding = h.runtime.gateway._devices["main"]
-        _, writer = await asyncio.open_connection(*listener.bind)
-        async with asyncio.timeout(2):
-            while binding.endpoint.connection_epoch != 1:
-                await asyncio.sleep(0.01)
-        await asyncio.sleep(0.3)
-        assert binding.periodic is None  # receive_only registers nothing
-        assert h.net.connects == 0
-        assert h.net.writes == 0
-        assert binding.endpoint.counters.transactions == 0
-        writer.close()
-async def test_event_export_wires_the_sink_and_flushes_the_spool_on_shutdown(tmp_path):
-    settings = make_settings(
-        hmac_secret="s" * 48,
-        admin_db_path=tmp_path / "rct.db",
-        history_ledger_db_path=tmp_path / "rct-history.db",
-        db_type="influxdb_v2",
-        influxdb_hostname="http://127.0.0.1:1",
-        influxdb_token="t",
-        influxdb_organization="o",
-        influxdb_bucket="b",
-        event_export_enabled=True,
-        event_spool_enabled=True,
-    )
-    async with running_app(settings, settle=False) as h:
-        sink = h.runtime.gateway._sample_sink
-        metric = h.runtime.catalog.preselected()[0]
-        sink.sample("main", metric, 1.0, h.runtime.clock.now())
-    from app.export.events import EventSpool
-
-    assert EventSpool(tmp_path / "rct-events.db").count == 1
-
-
-async def test_history_sync_is_wired_only_when_enabled(tmp_path):
-    options = {
-        "hmac_secret": "s" * 48,
-        "admin_db_path": tmp_path / "rct.db",
-        "history_ledger_db_path": tmp_path / "rct-history.db",
-        "db_type": "influxdb_v2",
-        "influxdb_hostname": "http://127.0.0.1:1",
-        "influxdb_token": "t",
-        "influxdb_organization": "o",
-        "influxdb_bucket": "b",
-    }
-    async with running_app(make_settings(**options), settle=False) as h:
-        assert getattr(h.app.state, "history_scheduler", None) is None
-    options.update(history_sync_enabled=True, influxdb_history_bucket="h")
-    async with running_app(make_settings(**options), settle=False) as h:
-        assert h.app.state.history_scheduler is not None
-        assert h.app.state.history_engine is not None
-        assert h.app.state.inbound_status.history is h.app.state.history_reporter
-    assert (tmp_path / "rct-history.db").exists()

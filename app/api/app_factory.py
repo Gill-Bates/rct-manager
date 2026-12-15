@@ -27,7 +27,7 @@ from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from gillbates_rct_protocol.catalog.base import is_numeric
 from gillbates_rct_protocol.catalog.registry import RegistryCatalog
-from gillbates_rct_protocol.types import DataType, StructKind
+from gillbates_rct_protocol.types import StructKind
 
 from app import __version__
 from app.admin.api import (
@@ -46,8 +46,6 @@ from app.admin.forecast_refresh import (
     run_solar_refresh_loop,
     run_spot_market_refresh_loop,
 )
-from app.admin.inbound_api import history_router as admin_history_router
-from app.admin.inbound_api import router as admin_inbound_router
 from app.admin.store import AdminStore
 from app.admin.ui import install_ui
 from app.api.body_limit import BodyLimitMiddleware
@@ -61,15 +59,7 @@ from app.api.routers import dispatch, energy, health, metrics, values, vendor, w
 from app.api.routers import plan as plan_router
 from app.api.runtime import READY_STATES, Runtime
 from app.clock import Clock, SystemClock
-from app.config import (
-    DbType,
-    DeviceEntry,
-    InboundPushMode,
-    Settings,
-    TransportMode,
-    listener_signature,
-    url_host,
-)
+from app.config import DeviceEntry, Settings, url_host
 from app.dispatch.capabilities import (
     CapabilityRecord,
     CapabilityRegistry,
@@ -82,14 +72,6 @@ from app.energy.manager import EnergyManager
 from app.energy.models import EnergyMode, ModeRecord
 from app.energy.plan_handoff import PlanDispatchHandoff
 from app.errors import ConfigError, DeviceApiError, ReconfigurationBuildError
-from app.export.events import (
-    EventExporter,
-    EventQueue,
-    EventSink,
-    EventSpool,
-    EventStats,
-    spool_path,
-)
 from app.gateway.battery_inventory import (
     BMS_SERIAL_METRIC,
     CAPACITY_AH_METRICS,
@@ -98,17 +80,12 @@ from app.gateway.battery_inventory import (
 )
 from app.gateway.cache import MemoryCache
 from app.gateway.energy_readings import RctEnergyReadings
-from app.gateway.inbound_probe import DiagnosticProbe
 from app.gateway.live_charge_limit import RctLiveChargeLimitProvider
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.gateway.sample_sink import CompositeSampleSink
-from app.history.gates import GateStore, check_gate_dependencies, open_gate_store
-from app.history.scheduler import HistoryScheduler
 from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
-from app.observability.inbound_status import InboundStatus
 from app.observability.log_stream import TsdbLogHandler, register_tsdb_log_type
 from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import ServiceCounters
@@ -132,19 +109,12 @@ from app.security.tokens import TokenStore
 from app.spotmarket.energy_charts import EnergyChartsProvider
 from app.spotmarket.metadata import BiddingZoneMetadataCache, zone_catalog_persistence
 from app.spotmarket.models import SpotMarketConfig
-from app.transport.capture import CaptureRecorder
 from app.transport.endpoint import (
     Connector,
     EndpointConfig,
     EndpointState,
     TransportEndpoint,
 )
-from app.transport.inbound import (
-    InboundListener,
-    SessionRegistry,
-    inbound_targets,
-)
-from app.transport.send_policy import ProfileComponent, SendPolicy
 from app.weather.geocoding import GeocodingProvider, OpenMeteoGeocoder, PhotonGeocoder
 from app.weather.models import WeatherConfig
 from app.weather.open_meteo import OpenMeteoProvider
@@ -152,8 +122,6 @@ from app.weather.timezone import TimezoneResolver
 
 log = logging.getLogger(__name__)
 _PERIODIC_CHECK_SECONDS = 10.0
-INBOUND_IDLE_TIMEOUT_SECONDS = 900.0
-INBOUND_MAX_SESSIONS = 4
 _PLAN_HANDOFF_POLL_SECONDS = 30.0
 _NAME_RETRY_SECONDS = 15.0  # between attempts to read the inverter's own name
 _SERIAL_MAX_ATTEMPTS = 3  # tries to read the serial number once the name is known
@@ -199,12 +167,6 @@ class _Parts:
     device_views: list[DeviceView] = field(default_factory=list)
     service: ServiceCounters = field(default_factory=ServiceCounters)
     exporter: MetricsExporter | None = None
-    capture: CaptureRecorder | None = None
-    probe: DiagnosticProbe | None = None
-    gate_store: GateStore | None = None
-    event_queue: EventQueue | None = None
-    event_sink: EventSink | None = None
-    event_spool: EventSpool | None = None
 
     def adopt(self, graph: _DeviceGraph) -> None:
         """Replace the shared lists in place: ShutdownCoordinator and the lifespan hold references."""
@@ -412,33 +374,6 @@ def _device_view(binding: DeviceBinding) -> DeviceView:
     )
 
 
-def _send_policy(
-    settings: Settings, catalog: RegistryCatalog, periodic_names: list[str]
-) -> SendPolicy:
-    """Frame-class policy of one endpoint; the profile follows the push and history settings."""
-    if settings.transport_mode is not TransportMode.INBOUND:
-        return SendPolicy(TransportMode.OUTBOUND)
-    profile = {ProfileComponent.RECEIVE_ONLY}
-    if settings.inbound_push_mode is InboundPushMode.REGISTERED_PUSH:
-        profile = {ProfileComponent.REGISTERED_PUSH}
-    if settings.history_sync_enabled:
-        profile = (profile - {ProfileComponent.RECEIVE_ONLY}) | {
-            ProfileComponent.HISTORY_QUERIES_ENABLED
-        }
-    return SendPolicy(
-        TransportMode.INBOUND,
-        frozenset(profile),
-        pas_period_write=settings.inbound_pas_period_write,
-        periodic_object_ids=[catalog.object_entry(n).object_id for n in periodic_names],
-        timeseries_object_ids=[
-            e.object_id
-            for e in catalog.entries()
-            if e.response_type is DataType.TIMESERIES
-        ],
-        capture_enabled=settings.inbound_capture_enabled,
-    )
-
-
 def _build_device_graph(
     settings: Settings,
     clock: Clock,
@@ -446,7 +381,6 @@ def _build_device_graph(
     catalog: RegistryCatalog,
     gateway: RctGateway,
     periodic_names: list[str],
-    capture: CaptureRecorder | None = None,
 ) -> _DeviceGraph:
     """Transport endpoints, serializers, device bindings and their views for the current device list.
 
@@ -455,8 +389,6 @@ def _build_device_graph(
     construction, only against a different ``settings.devices``/``settings.endpoints``.
     """
     graph = _DeviceGraph()
-    inbound = settings.transport_mode is TransportMode.INBOUND
-    registers = settings.inbound_push_mode is InboundPushMode.REGISTERED_PUSH
     for key, endpoint_id in settings.endpoints.items():
         entries = [d for d in settings.devices if d.key.endpoint == key]
         config = EndpointConfig(
@@ -469,18 +401,14 @@ def _build_device_graph(
             unexpected_frame_window_seconds=settings.unexpected_frame_window_seconds,
             bootloader_cooldown_seconds=settings.bootloader_cooldown_seconds,
             device_ids=tuple(d.device_id for d in entries),
-            mode=settings.transport_mode,
-            idle_timeout_seconds=INBOUND_IDLE_TIMEOUT_SECONDS,
         )
         endpoint = TransportEndpoint(
             endpoint_id,
             key,
             config,
             clock,
-            connector=None if inbound else connector,
+            connector=connector,
             on_value=gateway.value_sink(key),
-            send_policy=_send_policy(settings, catalog, periodic_names),
-            capture=capture,
         )
         serializer = AccessSerializer(
             endpoint,
@@ -513,8 +441,7 @@ def _build_device_graph(
             )
             graph.heartbeats.append((endpoint, binding.heartbeat))
             graph.device_views.append(_device_view(binding))
-            # Inbound: only registered_push registers anything; receive_only sends nothing.
-            if periodic_names and (not inbound or registers):
+            if periodic_names:
                 object_ids = [catalog.object_entry(n).object_id for n in periodic_names]
                 binding.periodic = PeriodicManager(
                     endpoint,
@@ -523,7 +450,6 @@ def _build_device_graph(
                     object_ids,
                     settings.periodic_interval_seconds,
                     clock,
-                    write_period=not inbound or settings.inbound_pas_period_write,
                 )
                 graph.periodic.append(binding.periodic)
                 graph.refresh_devices.append(entry.device_id)
@@ -575,24 +501,11 @@ def _build(
         slave_cache_ttl_seconds=settings.slave_cache_ttl_seconds,
         slave_stable_reads=settings.slave_discovery_stable_reads,
         slave_max_reads=settings.slave_discovery_max_reads,
-        inbound=settings.transport_mode is TransportMode.INBOUND,
-        inbound_liveness_seconds=(
-            settings.heartbeat_interval_seconds * settings.heartbeat_failure_threshold
-        ),
     )
     parts = _Parts()
-    if settings.transport_mode is TransportMode.INBOUND:
-        gate_store = open_gate_store(settings)
-        check_gate_dependencies(settings, gate_store)
-        parts.gate_store = gate_store
-        if settings.inbound_capture_enabled:
-            parts.capture = CaptureRecorder(clock.monotonic, clock.now)
-            parts.probe = DiagnosticProbe(
-                gateway, gate_store, parts.capture, catalog, clock, enabled=True
-            )
     periodic_names = _effective_periodic_names(settings, catalog, selected_exposed)
     graph = _build_device_graph(
-        settings, clock, connector, catalog, gateway, periodic_names, parts.capture
+        settings, clock, connector, catalog, gateway, periodic_names
     )
     parts.adopt(graph)
     numeric = [e for e in catalog.entries() if is_numeric(e.value_type)]
@@ -619,15 +532,6 @@ def _build(
         {e.name: e.enum_labels for e in catalog.entries() if e.enum_labels},
         {e.name: metric_help(e) for e in numeric},
     )
-    if settings.event_export_active:
-        stats = EventStats.new()
-        parts.event_queue = EventQueue(stats=stats)
-        parts.event_sink = EventSink(parts.event_queue, parts.exporter.event_series)
-        parts.service.events = stats
-        if settings.event_spool_active:
-            parts.event_spool = EventSpool(spool_path(settings))
-            stats.spool_limit = parts.event_spool.limit
-            stats.spooled = parts.event_spool.count
     coordinator = ShutdownCoordinator(
         clock,
         grace_seconds=settings.shutdown_grace_seconds,
@@ -1032,107 +936,6 @@ async def _inventory_loop(
         await clock.sleep(_INVENTORY_CHECK_SECONDS)
 
 
-def _history_scheduler(
-    runtime: Runtime, gateway: RctGateway, app: FastAPI
-) -> HistoryScheduler | None:
-    """History sync wiring: engine, read-only TSDB readers and the scheduler; None while disabled."""
-    from app.export import pusher
-    from app.export.questdb_admin import history_marker_table_name
-    from app.gateway.rct_history import RctHistorySource
-    from app.history.auditor import CoverageAuditor
-    from app.history.catalog import HistoryCatalog
-    from app.history.consistency import ConsistencyChecker
-    from app.history.engine import HistorySyncEngine, read_only
-    from app.history.fingerprint import InfluxTarget, QuestDbTarget
-    from app.history.ledger import LedgerDb
-    from app.history.reporting import HistoryReporter
-    from app.history.retention import (
-        InfluxRetentionSource,
-        QuestDbRetentionSource,
-        RetentionAdapter,
-    )
-    from app.history.verifier import CoverageVerifier, InfluxPresence, QuestDbPresence
-    from app.history.writer import HistoryWriter, history_bucket, history_measurement
-
-    settings = runtime.settings
-    if not settings.history_sync_enabled or settings.export_endpoint() is None:
-        return None
-    target = pusher.Target.from_settings(settings, bucket=history_bucket(settings))
-    table = history_measurement(settings)
-    marker_table = history_marker_table_name(pusher.measurement_name(settings))
-    if settings.db_type is DbType.QUESTDB:
-        execute = read_only(lambda sql: pusher.questdb_exec(target, sql))
-        source = QuestDbRetentionSource(execute, table)
-        presence = QuestDbPresence(execute, table)
-        probe = QuestDbTarget(
-            execute,
-            lambda body: pusher.write(target, body),
-            target.base_url,
-            table,
-            marker_table,
-        )
-    else:
-        source = InfluxRetentionSource(
-            lambda path: pusher.influx_get(target, path), target.bucket, target.org
-        )
-        presence = InfluxPresence(
-            lambda flux: pusher.influx_query(target, flux), target.bucket, table
-        )
-        probe = InfluxTarget(
-            lambda path: pusher.influx_get(target, path),
-            lambda flux: pusher.influx_query(target, flux),
-            lambda body: pusher.write(target, body),
-            target.base_url,
-            target.bucket,
-            target.org,
-            marker_table,
-        )
-    verifier = CoverageVerifier(presence)
-    ledger = LedgerDb(settings.history_ledger_db_path)
-    ledger.migrate()
-    engine = HistorySyncEngine(
-        source=RctHistorySource(gateway),
-        ledger=ledger,
-        catalog=HistoryCatalog(runtime.catalog.entries()),
-        retention=RetentionAdapter(source),
-        verifier=verifier,
-        writer=HistoryWriter(settings),
-        auditor=CoverageAuditor(ledger, probe, verifier),
-        consistency=ConsistencyChecker(ledger, verifier),
-        timezone=lambda: getattr(getattr(app.state, "weather_config", None), "timezone", None)
-        or "UTC",
-        now=runtime.clock.now,
-        sleep=runtime.clock.sleep,
-    )
-
-    def attached(device_id: str) -> int | None:
-        try:
-            return gateway.history_attachment(device_id)
-        except DeviceApiError:
-            return None
-
-    scheduler = HistoryScheduler(
-        engine.run_once,
-        engine.change_token,
-        lambda: list(runtime.devices),
-        attached,
-        runtime.clock.now,
-    )
-    app.state.history_engine = engine
-    app.state.history_scheduler = scheduler
-    reporter = HistoryReporter(
-        ledger,
-        engine,
-        lambda: list(runtime.devices),
-        lambda: getattr(app.state, "gate_store", None),
-    )
-    app.state.history_reporter = reporter
-    status = getattr(app.state, "inbound_status", None)
-    if status is not None:
-        status.history = reporter
-    return scheduler
-
-
 async def _export_loop(runtime: Runtime, parts: _Parts) -> None:
     """Push export; a configuration or runtime fault here must never stop the API."""
     from app.export.pusher import PushExporter
@@ -1165,17 +968,6 @@ def _lifespan(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks = runtime.tasks
         export_task: asyncio.Task | None = None
-        event_exporter = (
-            EventExporter(
-                lambda: runtime.settings,
-                parts.event_queue,
-                parts.exporter.event_series,
-                runtime.clock,
-                spool=parts.event_spool,
-            )
-            if parts.event_queue is not None and parts.exporter is not None
-            else None
-        )
         store = getattr(app.state, "admin_store", None)
         # Tracked separately from `tasks` so reconfigure_devices() can cancel exactly the tasks of
         # the current device graph without touching the export task or a not-yet-started future one.
@@ -1195,14 +987,11 @@ def _lifespan(
         def is_closing() -> bool:
             return closing or runtime.shutting_down()
 
-        def inbound_mode() -> bool:
-            return runtime.settings.transport_mode is TransportMode.INBOUND
-
         def start_dispatch_tasks(device_ids) -> None:
             """One ``dispatch.run()`` loop per device_id, tracked so a later reconfiguration can
             cancel exactly these tasks. Shared by the initial boot path and ``reconfigure_devices``.
             """
-            if runtime.dispatch is None or inbound_mode():
+            if runtime.dispatch is None:
                 return
             for device_id in device_ids:
                 task = asyncio.create_task(runtime.dispatch.run(device_id))
@@ -1215,8 +1004,6 @@ def _lifespan(
                 tasks.append(verification_task)
 
         def start_connections() -> None:
-            if inbound_mode():
-                return  # the inverter dials in: no initial connect task exists
             # Connecting never blocks the start: an unreachable device leaves the service up (Requirement 7.8).
             new_connects = {
                 id(ep): asyncio.create_task(ep.start()) for ep in parts.endpoints
@@ -1237,54 +1024,14 @@ def _lifespan(
                 startup_tasks.append(task)
                 tasks.append(task)
 
-        inbound_listener: InboundListener | None = None
-        app.state.inbound_registry = None
-        app.state.inbound_listener = None
-        app.state.capture_recorder = parts.capture
-        app.state.diagnostic_probe = parts.probe
-        if inbound_mode():
-            settings_now = runtime.settings
-            inbound_registry = SessionRegistry(
-                settings_now.inbound_allowed_peers,
-                inbound_targets(parts.device_endpoints),
-                runtime.clock,
-                max_sessions=INBOUND_MAX_SESSIONS,
-            )
-            inbound_listener = InboundListener(
-                inbound_registry,
-                str(settings_now.inbound_bind_address),
-                settings_now.inbound_port,
-                runtime.clock,
-            )
-            await inbound_listener.start()  # a bind failure aborts the startup
-            if event_exporter is not None:
-                event_exporter.start_spool()  # buffer from the first session, not behind the password gate
-            app.state.inbound_registry = inbound_registry
-            app.state.inbound_listener = inbound_listener
-            if runtime.shutdown is not None:
-                runtime.shutdown.set_listener_stop(inbound_listener.stop_accepting)
         for serializer in parts.serializers:
             serializer.start()
         start_connections()
 
-        history_scheduler = _history_scheduler(runtime, gateway, app)
-        if history_scheduler is not None and parts.exporter is not None:
-            parts.exporter.set_history(app.state.history_reporter)
-        if history_scheduler is not None and event_exporter is not None:
-            event_exporter.recovered_callbacks.append(
-                lambda: history_scheduler.trigger("tsdb_recovered")
-            )
-        history_started = False
-
         def start_export_task() -> None:
-            nonlocal export_task, history_started
+            nonlocal export_task
             if is_closing():
                 return
-            if event_exporter is not None and runtime.settings.db_type is not None:
-                event_exporter.start()
-            if history_scheduler is not None and not history_started:
-                history_started = True
-                tasks.append(asyncio.create_task(history_scheduler.run()))
             if (
                 runtime.settings.db_type is not None
                 and runtime.settings.metrics_export_enabled
@@ -1295,14 +1042,6 @@ def _lifespan(
                 runtime.export_task = export_task
 
         def start_polling_tasks() -> None:
-            if inbound_mode():
-                # No heartbeat, refresh or inventory job exists inbound; only registered_push
-                # keeps its once-per-session registration loop.
-                for manager in parts.periodic:
-                    task = asyncio.create_task(_periodic_loop(manager, runtime.clock))
-                    periodic_tasks.append(task)
-                    tasks.append(task)
-                return
             for endpoint, heartbeat in parts.heartbeats:
                 task = asyncio.create_task(
                     _heartbeat_loop(connects[id(endpoint)], heartbeat)
@@ -1471,7 +1210,7 @@ def _lifespan(
             if historian is not None:
                 # Drains the household-load buffer into 15-minute SQLite buckets off the receiver path.
                 tasks.append(asyncio.create_task(historian.run()))
-            if historian is not None and store is not None and not inbound_mode():
+            if historian is not None and store is not None:
                 # Read-only import of the inverter's day totals; always on, it never writes to the device.
                 from app.admin.consumption_backfill import (
                     ConsumptionHistoryBackfillService,
@@ -1516,7 +1255,6 @@ def _lifespan(
                 tasks.append(asyncio.create_task(battery_diagnostics_recorder.run()))
             if (
                 store is not None
-                and not inbound_mode()
                 and runtime.settings.battery_commissioning_derivation_enabled
             ):
                 from app.admin.battery_commissioning import BatteryCommissioningService
@@ -1537,7 +1275,7 @@ def _lifespan(
                 )
             start_polling_tasks()
             start_planning_tasks()
-            if runtime.dispatch is not None and not inbound_mode():
+            if runtime.dispatch is not None:
                 tasks.append(asyncio.create_task(_recover_dispatch()))
             start_export_task()
 
@@ -1652,7 +1390,6 @@ def _lifespan(
                     runtime.catalog,
                     gateway,
                     periodic_names,
-                    parts.capture,
                 )
             except Exception as exc:
                 raise ReconfigurationBuildError(str(exc)) from exc
@@ -1770,10 +1507,6 @@ def _lifespan(
             runtime.energy_readings.reset_devices(list(reset_ids))
 
             parts.adopt(graph)
-            if app.state.inbound_registry is not None:
-                app.state.inbound_registry.replace_targets(
-                    inbound_targets(parts.device_endpoints)
-                )
             if parts.exporter is not None:
                 parts.exporter.set_devices(parts.device_views)
                 parts.exporter.set_endpoints(parts.endpoint_views)
@@ -1966,10 +1699,6 @@ def _lifespan(
             hub.close()
             if runtime.shutdown is not None and runtime.shutdown.plan is None:
                 await runtime.shutdown.run()  # no signal drove the shutdown: run the same phases now
-            if inbound_listener is not None:
-                await inbound_listener.close(runtime.settings.shutdown_grace_seconds)
-            if event_exporter is not None:
-                await event_exporter.stop(runtime.settings.shutdown_grace_seconds)
             try:
                 # Let a reconfiguration that is mid-teardown finish before the final cancel, so no
                 # task or connection it starts can outlive the sweep below; bounded against a hang.
@@ -2321,34 +2050,12 @@ def create_app(
     app.state.runtime = runtime
     app.state.admin_desired_settings = settings
     app.state.admin_store = admin_store
-    app.state.gate_store = parts.gate_store
-    inbound_status = InboundStatus(
-        settings=lambda: app.state.runtime.settings,
-        device_endpoints=lambda: parts.device_endpoints,
-        registrations=lambda device_id: next(
-            (v.periodic_registrations() for v in parts.device_views if v.device_id == device_id),
-            0,
-        ),
-        unknown_objects=gateway.unknown_objects,
-        registry=lambda: app.state.inbound_registry,
-        listener=lambda: app.state.inbound_listener,
-        events=lambda: parts.service.events,
-        capture_enabled=lambda: parts.probe is not None,
-    )
-    app.state.inbound_status = inbound_status
-    app.state.inbound_registry = None
-    app.state.inbound_listener = None
-    app.state.capture_recorder = parts.capture
-    app.state.diagnostic_probe = parts.probe
-    if settings.transport_mode is TransportMode.INBOUND and parts.exporter is not None:
-        parts.exporter.set_inbound(inbound_status)
     # Local household-consumption historian: a passive observer of the periodic household_load_power
     # value plus a loop-owned SQLite drain. It is the optimizer's data source and is independent of
     # the TSDB exporter. Built only when an admin store exists (its SQLite persistence); the sink is
     # attached to the gateway so value_sink() notifies it after filling the cache, and its drain task
     # is started with the other device jobs. No additional inverter read is ever caused by it.
     consumption_historian = None
-    sample_sinks = []
     if admin_store is not None:
         from app.admin.consumption import ConsumptionHistorian
 
@@ -2360,11 +2067,7 @@ def create_app(
             )
             or "UTC",
         )
-        sample_sinks.append(consumption_historian.sink)
-    if parts.event_sink is not None:
-        sample_sinks.append(parts.event_sink)
-    if sample_sinks:
-        gateway.set_sample_sink(CompositeSampleSink(sample_sinks))
+        gateway.set_sample_sink(consumption_historian.sink)
     app.state.consumption_historian = consumption_historian
     # A service can be registered per device when charging plans are wired into app startup.
     app.state.planning_services = {}
@@ -2418,10 +2121,10 @@ def create_app(
 
     def _listener_differs() -> bool:
         desired, running = app.state.admin_desired_settings, app.state.runtime.settings
-        return listener_signature(desired) != listener_signature(running) or (
-            desired.event_export_active,
-            desired.event_spool_active,
-        ) != (parts.event_queue is not None, parts.event_spool is not None)
+        return (desired.bind_address, desired.bind_port) != (
+            running.bind_address,
+            running.bind_port,
+        )
 
     app.state.background_restart = BackgroundRestart(
         _restart_listener, needed=_listener_differs
@@ -2554,8 +2257,6 @@ def create_app(
     if admin_store is not None:
         app.include_router(admin_router)
         app.include_router(admin_dispatch_router)
-        app.include_router(admin_inbound_router)
-        app.include_router(admin_history_router)
         app.include_router(admin_energy_router)
         app.include_router(admin_energy_verification_router)
         install_ui(app)
