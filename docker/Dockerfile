@@ -24,7 +24,8 @@ ENV UV_LINK_MODE=copy \
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=secret,id=python_libraries_token,required=true \
     apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends git ca-certificates build-essential \
     && pip install --no-cache-dir "uv==${UV_VERSION}" \
     && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
        GIT_CONFIG_KEY_0=credential.https://github.com/Gill-Bates/python-libraries.git.helper \

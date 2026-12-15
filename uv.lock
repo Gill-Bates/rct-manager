@@ -409,13 +409,13 @@ wheels = [
 
 [[package]]
 name = "gillbates-rct-history"
-version = "0.1.0"
-source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.0#a63f3ff6bda3c9d4fcd9a9d0e9eb15df8be67873" }
+version = "0.1.1"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.1#4514a5a3f8bc7050c680c98b0762d32aab7b3dd8" }
 
 [[package]]
 name = "gillbates-rct-protocol"
-version = "0.1.0"
-source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.1.0#27ac5d347e9d2d53aa486b1938bbd95f94907e83" }
+version = "0.2.0"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.2.0#4514a5a3f8bc7050c680c98b0762d32aab7b3dd8" }
 dependencies = [
     { name = "pydantic" },
 ]
@@ -1188,8 +1188,8 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.139" },
-    { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.0" },
-    { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.1.0" },
+    { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.1" },
+    { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.2.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.156" },
     { name = "jinja2", specifier = ">=3.1.6" },
