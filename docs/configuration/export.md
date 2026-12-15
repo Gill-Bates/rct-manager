@@ -22,31 +22,6 @@ shows are written as line protocol. Samples with the same labels form one point:
 Histogram buckets are not exported. Export health is part of `/metrics`
 (`rct_export_pushes_total`, `rct_export_last_success_timestamp_seconds`).
 
-## Event export
-
-With `EVENT_EXPORT_ENABLED=true` every received sample is written with its own timestamp, and the
-snapshot leaves the device value families out so no series has two writers. Service and transport
-metrics stay in the snapshot. With `EVENT_SPOOL_ENABLED=true` events are stored durably in
-`data/rct-events.db` and deleted only after the database confirmed the batch.
-
-The at-least-once guarantee applies only to durably spooled events. Events that are still in the
-memory queue (50 000 events, oldest dropped first) can be lost on a crash, and a repeated write can
-leave duplicates in the QuestDB live table. In inbound mode with a TSDB setting the event export and the durable spool are on; during a TSDB
-outage events are buffered and sent in order after recovery. Without a TSDB setting nothing is queued
-or exported.
-Queue, drops, spool and pushes are exported as
-`rct_event_*` metrics. Details: [Inbound Push Gateway](../architecture/inbound-gateway.md#export-guarantees).
-
-## History dataset
-
-With `HISTORY_SYNC_ENABLED=true` the inverter's native logger series are written to a separate
-dataset `<measurement>_history` (InfluxDB: bucket `INFLUXDB_HISTORY_BUCKET`; the live bucket only with
-`INFLUXDB_HISTORY_SHARED_BUCKET=true`). Its retention is `HISTORY_RETENTION_DAYS` (default unlimited).
-A longer retention found on the target is never applied silently; release it through the admin
-dashboard or `POST /admin/api/history/approve-extension`. Materialized views are never written or
-refreshed. QuestDB needs WAL tables with deduplication support. See
-[retention semantics](../architecture/inbound-gateway.md#retention-semantics).
-
 ## Failures
 
 An unreachable or rejecting database never affects the REST API or device polling. A failed

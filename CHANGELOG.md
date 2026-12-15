@@ -1,16 +1,11 @@
 ## [1.2.3] - 2026-xx-xx
 - `New` **Breaking:** RCT Manager now requires Python 3.14. The published Docker image is unaffected (it is built on `python:3.14-slim`); a direct `pip install` or local venv needs a matching interpreter.
-- `New` Optional inbound mode, switched on in the **Inbound Push Gateway** card on the admin TSDB page (saving restarts the service): the inverter connects to port 8899 and its pushed telemetry is received without sending anything, with an optional registered push mode for periodic reads, and a diagnostic probe and frame capture to verify the inverter's channel. Behaviour that depends on the inverter's channel is unverified on hardware and gated by operator-set hardware gates; keep the port off the internet.
-- `New` While a TSDB is configured and unreachable, the Inbound Push Gateway buffers telemetry durably and delivers it in order after recovery, with capacity warnings and spool fill in the status; without a TSDB setting the gateway runs on the live cache only.
-- `New` Optional event export streams every received sample with its own timestamp into the live table, with an optional durable spool; the at-least-once guarantee applies only to spooled events.
-- `New` Optional history synchronisation copies the native logger series into a separate dataset with a coverage ledger, retention handling, audits and an admin **History** table.
-- `New` The admin dashboard shows an **Inbound Gateway** card; device hosts are labelled **Source IP address** in inbound mode.
+- `New` The inbound push gateway of the 1.2.3 pre-release builds is not part of RCT Manager: it moved to the separate rct-gateway service. RCT Manager stays an outbound tool that polls the inverter in the home network; inbound settings saved by those builds are ignored.
 - `New` The log now explains connection drops after an unanswered read and tells value-read timeouts apart; the transport diagnostics page lists the log lines.
 - `Fix` QuestDB rollup views for metric schemas too wide for one request are now split across several views automatically, so downsampling no longer fails to provision.
 - `Fix` An unchanged initial administrator password is now regenerated on every restart, so a missed startup password is no longer final.
 - `Fix` The charging plan header no longer shows a separate preview note; the Dry-Run state stays visible in the card title.
 - `Security` Admin requests are validated by the browser's `Sec-Fetch-Site` header first (`Origin`/`Referer` remain the fallback), independent of the proxy's scheme. The example `docker-compose.yaml` now trusts only local proxies (`127.0.0.1,::1`) by default.
-- `Security` The Inbound Push Gateway settings are session-only: API tokens can neither read nor change them. `TRANSPORT_MODE` and `INBOUND_*` are ignored with a startup warning.
 <details markdown="1">
 <summary>Previous versions...</summary>
 
