@@ -42,14 +42,11 @@ class Demultiplexer:
         monotonic: Callable[[], float],
         on_value: Callable[[Frame, FrameKind], None] | None = None,
         on_periodic: Callable[[int | None, float], None] | None = None,
-        *,
-        unsolicited: bool = False,
     ) -> None:
         self._counters = counters
         self._monotonic = monotonic
         self._on_value = on_value
         self._on_periodic = on_periodic
-        self._unsolicited_values = unsolicited
         self._periodic: set[tuple[int | None, int]] = set()
         # Objects whose last read went unanswered on this connection: a late answer to it would
         # be indistinguishable from the answer to the next request or push, so nothing is accepted
@@ -106,12 +103,6 @@ class Demultiplexer:
             return FrameKind.TRANSACTION_RESPONSE
         if self._is_periodic(frame):
             return FrameKind.PERIODIC_VALUE
-        if (
-            self._unsolicited_values
-            and frame.command in RESPONSE_COMMANDS
-            and (frame.plant_address, frame.object_id) not in self._ambiguous
-        ):
-            return FrameKind.UNSOLICITED_VALUE
         return FrameKind.UNEXPECTED
 
     def _log_unmatched_response(self, frame: Frame, received_monotonic: float) -> None:
@@ -207,10 +198,6 @@ class Demultiplexer:
             self._counters.last_periodic_monotonic = now
             if self._on_periodic:
                 self._on_periodic(frame.plant_address, now)
-            if self._on_value:
-                self._on_value(frame, kind)
-        elif kind is FrameKind.UNSOLICITED_VALUE:
-            # Not an unexpected frame: it never feeds the flood window (Requirement 6.8).
             if self._on_value:
                 self._on_value(frame, kind)
         else:

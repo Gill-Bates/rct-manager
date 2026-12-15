@@ -50,8 +50,3 @@ def build_lines(
 
 def batches(lines: list[str], size: int = MAX_LINES_PER_BATCH) -> list[str]:
     return ["\n".join(lines[i : i + size]) + "\n" for i in range(0, len(lines), size)]
-
-
-def event_line(measurement: str, device: str, series: str, value: float, timestamp_ns: int) -> str:
-    """One event as its own line, so each value keeps its arrival timestamp."""
-    return f"{escape_measurement(measurement)},device={escape_key(device)} {escape_key(series)}={_field(value)} {timestamp_ns}"

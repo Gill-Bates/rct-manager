@@ -18,11 +18,11 @@ from app.config import DeviceKey
 from app.errors import ConfigError, DeviceApiError
 from app.scheduling.serializer import AccessSerializer
 from app.transport.endpoint import EndpointState, TransportEndpoint
-from app.transport.send_policy import PAS_PERIOD_OBJECT_ID
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame
 
 log = logging.getLogger(__name__)
 
+PAS_PERIOD_OBJECT_ID = 0x9C8FE559
 SYSTEM_WRITABLE_OBJECT_IDS: frozenset[int] = frozenset({PAS_PERIOD_OBJECT_ID})
 MAX_PERIODIC_PER_DEVICE = 64
 RETRY_BASE_SECONDS = 10.0  # after a failed setup: 10, 20, 40 ... seconds up to the cap
@@ -44,8 +44,6 @@ class PeriodicManager:
         object_ids: Sequence[int],
         interval_seconds: int,
         clock: Clock,
-        *,
-        write_period: bool = True,
     ) -> None:
         if len(set(object_ids)) > MAX_PERIODIC_PER_DEVICE:
             raise ConfigError("too_many_periodic_metrics")
@@ -56,7 +54,6 @@ class PeriodicManager:
         self._pending_ids: list[int] = []  # added at runtime; merged by the next setup round
         self._interval = interval_seconds
         self._clock = clock
-        self._write_period = write_period
         self._epoch = -1
         self.available = False
         self.registrations = 0
@@ -140,8 +137,6 @@ class PeriodicManager:
             and self._endpoint.connection_epoch == self._epoch
         ):
             return True
-        if self._endpoint.inbound and not self._endpoint.has_session:
-            return False  # deferred: an inbound endpoint never dials, the next attached session registers
         now = self._clock.monotonic()
         if not self.available and now < self._retry_at:
             # Every attempt rewrites the device-global pas.period: back off. A connection that was
@@ -153,15 +148,6 @@ class PeriodicManager:
             return self.available
         async with self._setup_lock:
             ok = await self.setup()
-        if self._endpoint.inbound:
-            log.info(
-                "Registration round: endpoint=%s network_id=%s epoch=%d registered=%d result=%s",
-                self._endpoint.endpoint_id,
-                self._key.network_id,
-                self._endpoint.connection_epoch,
-                self.registrations,
-                "ok" if ok else (self.last_failure or "failed"),
-            )
         if ok:
             if self._consecutive_failures:
                 log.info(
@@ -229,16 +215,15 @@ class PeriodicManager:
         self._registered.clear()
         self.last_failure = None
         try:
-            if self._write_period:
-                result = await self._serializer.submit(self._pas_write(self._interval, TransactionOrigin.SYSTEM_WRITE))
-                if not result.ok:
-                    self.period_enabled = self.period_enabled or result.committed
-                    if not (result.committed and await self._confirmed_by_readback(self._interval)):
-                        self.last_failure = f"pas.period not confirmed (write error: {result.error!r})"
-                        log.warning("Periodic reads unavailable for device (pas.period not confirmed)")
-                        return False
-                    log.debug("pas.period confirmed by readback (device does not answer WRITE)")
-                self.period_enabled = True
+            result = await self._serializer.submit(self._pas_write(self._interval, TransactionOrigin.SYSTEM_WRITE))
+            if not result.ok:
+                self.period_enabled = self.period_enabled or result.committed
+                if not (result.committed and await self._confirmed_by_readback(self._interval)):
+                    self.last_failure = f"pas.period not confirmed (write error: {result.error!r})"
+                    log.warning("Periodic reads unavailable for device (pas.period not confirmed)")
+                    return False
+                log.debug("pas.period confirmed by readback (device does not answer WRITE)")
+            self.period_enabled = True
             # One setup round belongs to exactly one connection; a reconnect during the READ
             # PERIODICALLY loop below must restart it rather than mix registrations made on
             # different connections. The baseline is taken only now, once the

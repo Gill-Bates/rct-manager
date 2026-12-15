@@ -21,7 +21,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.models import DeviceReadiness, MetricError
 from app.api.write_surface import is_write_path
-from app.config import TransportMode
 from app.errors import DeviceApiError, DeviceTimeout, DeviceUnreachable, ProtocolError
 
 log = logging.getLogger(__name__)
@@ -62,7 +61,6 @@ class ErrorCode(StrEnum):
     DEVICE_UNAVAILABLE = "device_unavailable"
     WRITE_OUTCOME_UNKNOWN = "write_outcome_unknown"
     ACTION_OUTCOME_UNKNOWN = "action_outcome_unknown"
-    INBOUND_SEND_REFUSED = "inbound_send_refused"
     QUEUE_FULL = "queue_full"
     DEVICE_MAINTENANCE = "device_maintenance"
     NOT_READY = "not_ready"
@@ -119,7 +117,6 @@ STATUS: dict[ErrorCode, int] = {
     E.DEVICE_UNAVAILABLE: 502,
     E.WRITE_OUTCOME_UNKNOWN: 502,
     E.ACTION_OUTCOME_UNKNOWN: 502,
-    E.INBOUND_SEND_REFUSED: 409,
     E.QUEUE_FULL: 503,
     E.DEVICE_MAINTENANCE: 503,
     E.NOT_READY: 503,
@@ -231,10 +228,6 @@ _TEXT: dict[ErrorCode, tuple[str, str]] = {
     E.ACTION_OUTCOME_UNKNOWN: (
         "Action outcome unknown",
         "The action was sent but its outcome is unclear.",
-    ),
-    E.INBOUND_SEND_REFUSED: (
-        "Request refused",
-        "Inbound mode sends nothing to the inverter for this request; only pushed values are served.",
     ),
     E.QUEUE_FULL: ("Queue full", "The device queue is full; retry later."),
     E.DEVICE_MAINTENANCE: (
@@ -504,8 +497,6 @@ async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResp
     runtime = getattr(request.app.state, "runtime", None)
     write_off = runtime is not None and not runtime.settings.enable_write_support
     if exc.status_code in (404, 405) and write_off and _is_write_path(request):
-        if runtime.settings.transport_mode is TransportMode.INBOUND:
-            return build_problem(request, E.INBOUND_SEND_REFUSED)
         return build_problem(request, E.WRITE_DISABLED)
     match exc.status_code:
         case 404:

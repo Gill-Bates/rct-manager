@@ -27,7 +27,6 @@ class EndpointCounters:
     last_success_at: datetime | None = None
     last_success_monotonic: float | None = None
     last_periodic_monotonic: float | None = None
-    frames_valid: int = 0  # frames that passed the CRC and framing checks
     discarded_bytes: int = 0
     crc_errors: int = 0  # frames dropped for a CRC mismatch; never reach the cache
     framing_errors: int = 0
@@ -38,7 +37,6 @@ class EndpointCounters:
     flood_frames_window: deque[list[float]] = field(default_factory=deque)
     transactions: int = 0
     failures: int = 0
-    send_refused: int = 0  # frames the inbound send policy kept off the wire
 
     def record_unexpected(self, now: float, *, foreign_response: bool = False) -> None:
         """Count an unexpected frame; a well-formed response to another client is foreign access, not a flood."""
@@ -79,4 +77,3 @@ class DeviceCounters:
     last_periodic_monotonic: float | None = None
     transactions: int = 0
     failures: int = 0
-    send_refused: int = 0  # frames the inbound send policy kept off the wire

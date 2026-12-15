@@ -19,7 +19,6 @@ from datetime import datetime
 
 from app.errors import ConfigError
 from app.gateway.cache import CacheFreshness, ValueStore, age_seconds
-from app.observability.inbound_status import HistoryMetricsSource, InboundMetricsSource
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
 
@@ -112,7 +111,6 @@ class MetricsExporter:
         if duplicates:
             raise ConfigError("invalid_metrics_exposed_names", detail=f"named more than once: {', '.join(duplicates)}")
         self._exposed = list(exposed)
-        self._exposed_set = frozenset(self._exposed)
         # StateSet: label -> codes sharing it (several codes may carry one label); order is stable.
         self._states: dict[str, dict[str, set[int]]] = {}
         for metric, labels in (enum_labels or {}).items():
@@ -122,25 +120,10 @@ class MetricsExporter:
                     states.setdefault(label, set()).add(int(code))
                 self._states[metric] = states
         self._warned_codes: set[tuple[str, int]] = set()
-        self._inbound: InboundMetricsSource | None = None
-        self._history: HistoryMetricsSource | None = None
-
-    def set_inbound(self, source: InboundMetricsSource | None) -> None:
-        """Expose the inbound families; None (outbound mode) keeps them out."""
-        self._inbound = source
-
-    def set_history(self, source: HistoryMetricsSource | None) -> None:
-        """Expose the history families while history sync is enabled."""
-        self._history = source
 
     def set_exposed(self, names: list[str]) -> None:
         """Replace the exposed metric selection; the caller has validated the names."""
         self._exposed = list(names)
-        self._exposed_set = frozenset(self._exposed)
-
-    def event_series(self, metric: str) -> str | None:
-        """Prometheus name under which an exposed metric is exported as an event, else None."""
-        return self._names[metric] if metric in self._exposed_set else None
 
     def set_devices(self, views: Sequence[DeviceView]) -> None:
         """Replace the device views (live device-list reload); fold the outgoing totals forward."""
@@ -221,14 +204,7 @@ class MetricsExporter:
         self._service_families(family)
         self._device_families(family)
         self._transport_families(family)
-        if self._inbound is not None:
-            self._inbound_families(family, self._inbound)
-        if self._history is not None:
-            self._history_families(family, self._history)
-        if self._service.events is None:  # event export carries the device values instead
-            self._value_families(family)
-        else:
-            self._event_families(family)
+        self._value_families(family)
 
     def _service_families(self, family) -> None:
         hits = self._carry_cache_hits + sum(d.cache_hits() for d in self._devices)
@@ -263,109 +239,6 @@ class MetricsExporter:
                     "rct_export_last_success_timestamp_seconds", "gauge", "Unix time of the last successful push.",
                     [("rct_export_last_success_timestamp_seconds", "", self._service.export_last_success_unix)],
                 )
-
-    @staticmethod
-    def _inbound_families(family, source: InboundMetricsSource) -> None:
-        devices = source.device_metrics()
-        family(
-            "rct_inbound_listener_up", "gauge", "1 while the inbound listener accepts connections.",
-            [("rct_inbound_listener_up", "", int(source.listener_up()))],
-        )  # fmt: skip
-        family(
-            "rct_inbound_sessions", "gauge", "Attached inbound sessions.",
-            [("rct_inbound_sessions", "", source.sessions())],
-        )  # fmt: skip
-        family(
-            "rct_inbound_sessions_total", "counter", "Inbound session outcomes by result.",
-            [("rct_inbound_sessions_total", _labels(result=result), count)
-             for result, count in source.session_results().items()],
-        )  # fmt: skip
-        family(
-            "rct_inbound_last_frame_timestamp_seconds", "gauge", "Unix time of the last received frame.",
-            [("rct_inbound_last_frame_timestamp_seconds", _labels(device=d.device_id), d.last_frame_unix)
-             for d in devices if d.last_frame_unix is not None],
-        )  # fmt: skip
-        family(
-            "rct_inbound_session_epoch", "gauge", "Connection epoch of the current inbound session.",
-            [("rct_inbound_session_epoch", _labels(device=d.device_id), d.epoch) for d in devices],
-        )  # fmt: skip
-        family(
-            "rct_inbound_unknown_objects_total", "counter", "Pushed values for objects without a catalog entry.",
-            [("rct_inbound_unknown_objects_total", _labels(device=d.device_id), d.unknown_objects) for d in devices],
-        )  # fmt: skip
-        family(
-            "rct_inbound_send_refused_total", "counter", "Frames the inbound send policy kept off the wire.",
-            [("rct_inbound_send_refused_total", _labels(device=d.device_id), d.send_refused) for d in devices],
-        )  # fmt: skip
-        family(
-            "rct_inbound_sends_to_inverter", "gauge", "1 when the active send profile sends frames to the inverter.",
-            [("rct_inbound_sends_to_inverter", "", int(source.sends_to_inverter()))],
-        )  # fmt: skip
-
-    @staticmethod
-    def _history_families(family, source: HistoryMetricsSource) -> None:
-        devices = source.history_metrics()
-        family(
-            "rct_history_series", "gauge", "Logger series by family and discovery status.",
-            [("rct_history_series", _labels(device=d.device_id, family=f, state=state), count)
-             for d in devices for (f, state), count in sorted(d.series.items())],
-        )  # fmt: skip
-        family(
-            "rct_history_missing_records", "gauge", "Records of open MISSING ranges by logger family.",
-            [("rct_history_missing_records", _labels(device=d.device_id, family=f), count)
-             for d in devices for f, count in sorted(d.missing_records.items())],
-        )  # fmt: skip
-        family(
-            "rct_history_writes_total", "counter", "History records written, by result.",
-            [("rct_history_writes_total", _labels(device=d.device_id, result=r), count)
-             for d in devices for r, count in sorted(d.writes.items())],
-        )  # fmt: skip
-        family(
-            "rct_history_consistency_findings", "gauge", "Open consistency findings.",
-            [("rct_history_consistency_findings", _labels(device=d.device_id), d.consistency_findings) for d in devices],
-        )  # fmt: skip
-        family(
-            "rct_history_audit_findings_total", "counter", "Coverage audit findings by reason.",
-            [("rct_history_audit_findings_total", _labels(device=d.device_id, reason=r), count)
-             for d in devices for r, count in sorted(d.audit_findings.items())],
-        )  # fmt: skip
-        family(
-            "rct_history_collisions", "gauge", "Open timestamp collisions.",
-            [("rct_history_collisions", _labels(device=d.device_id), d.collisions) for d in devices],
-        )  # fmt: skip
-
-    def _event_families(self, family) -> None:
-        events = self._service.events
-        family(
-            "rct_event_queue_length", "gauge", "Events waiting in the in-memory queue.",
-            [("rct_event_queue_length", "", events.queue_length)],
-        )  # fmt: skip
-        family(
-            "rct_event_dropped_total", "counter", "Events dropped by reason.",
-            [("rct_event_dropped_total", _labels(reason=reason), count) for reason, count in sorted(events.dropped.items())],
-        )  # fmt: skip
-        family(
-            "rct_event_export_pushes_total", "counter", "Event export attempts by result.",
-            [("rct_event_export_pushes_total", _labels(result="ok"), events.pushes_ok),
-             ("rct_event_export_pushes_total", _labels(result="error"), events.pushes_error)],
-        )  # fmt: skip
-        family(
-            "rct_event_exported_total", "counter", "Events confirmed written to the database.",
-            [("rct_event_exported_total", "", events.exported)],
-        )  # fmt: skip
-        family(
-            "rct_event_spool_events", "gauge", "Events by storage state: durably spooled or only in memory.",
-            [("rct_event_spool_events", _labels(state="spooled"), events.spooled),
-             ("rct_event_spool_events", _labels(state="pending_in_memory"), events.pending_in_memory)],
-        )  # fmt: skip
-        family(
-            "rct_event_spool_limit", "gauge", "Capacity of the durable event spool; the oldest events are dropped beyond it.",
-            [("rct_event_spool_limit", "", events.spool_limit)],
-        )  # fmt: skip
-        family(
-            "rct_event_export_failing", "gauge", "1 while the event export to the database fails, otherwise 0.",
-            [("rct_event_export_failing", "", int(events.export_failing))],
-        )  # fmt: skip
 
     def _device_families(self, family) -> None:
         name = "rct_device_request_duration_seconds"

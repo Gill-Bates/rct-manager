@@ -38,7 +38,6 @@ from app.errors import (
     DeviceTimeout,
     DeviceUnreachable,
     FreshNotAvailable,
-    InboundSendRefused,
     ProtocolError,
     QueueFullError,
     QueueTimeout,
@@ -60,12 +59,12 @@ from app.gateway.battery_inventory import (
     CAPACITY_AH_FRESH_SECONDS,
     CAPACITY_AH_METRICS,
 )
-from app.gateway.cache import CacheEntry, CacheFreshness, Origin, ValueStore, age_seconds
+from app.gateway.cache import CacheEntry, CacheFreshness, ValueStore, age_seconds
 from app.gateway.sample_sink import MetricSampleSink
 from app.gateway.vendor import SlaveDiscovery, TransportInfo
 from app.observability.stats import Histogram
 from app.scheduling.budget import BudgetHandle
-from app.scheduling.heartbeat import Heartbeat, LivenessSource
+from app.scheduling.heartbeat import Heartbeat
 from app.scheduling.periodic import (
     FRESH_WINDOW_FACTOR,
     REFRESH_AFTER_FACTOR,
@@ -76,7 +75,6 @@ from app.scheduling.serializer import AccessSerializer
 from app.scheduling.singleflight import SingleFlight
 from app.security.allowlist import Allowlist
 from app.transport.endpoint import TransportEndpoint
-from app.transport.send_policy import INVERTER_SERIAL_OBJECT_ID
 from app.transport.types import (
     TransactionOrigin,
     TransactionRequest,
@@ -88,7 +86,7 @@ log = logging.getLogger(__name__)
 _HISTORY_TRACE_INTERVAL_SECONDS = 60.0
 MAX_SLAVES = 31  # network ids the plant network can hold (Requirement 18.10)
 _INVERTER_NAME_OBJECT_ID = 0xEBC62737
-_INVERTER_SERIAL_OBJECT_ID = INVERTER_SERIAL_OBJECT_ID
+_INVERTER_SERIAL_OBJECT_ID = 0x7924ABD9
 REFRESH_MAX_PER_CYCLE = 8  # reads per refresh cycle and device (Requirement 17.28)
 REFRESH_FAILURES_CONFIRMED = (
     3  # consecutive failed refresh reads after which a value counts as unanswered
@@ -168,11 +166,7 @@ class RctGateway:
         slave_stable_reads: int = 3,
         slave_max_reads: int = 40,
         sample_sink: MetricSampleSink | None = None,
-        inbound: bool = False,
-        inbound_liveness_seconds: float = 90.0,
     ) -> None:
-        self._inbound = inbound
-        self._inbound_liveness = inbound_liveness_seconds
         self._catalog = catalog
         self._cache = cache
         self._clock = clock
@@ -199,7 +193,6 @@ class RctGateway:
         )  # one write+readback per object id
         self._devices: dict[str, DeviceBinding] = {}
         self._by_address: dict[tuple[EndpointKey, int | None], str] = {}
-        self._unknown_objects: dict[str, int] = {}
         cache.extend_ttl_when(self._fresh_window)
         self._refresh_attempts: dict[tuple[str, str], float] = {}
         self._refresh_failures: dict[tuple[str, str], int] = (
@@ -607,22 +600,14 @@ class RctGateway:
     def value_sink(
         self, endpoint_key: EndpointKey
     ) -> Callable[[Frame, FrameKind], None]:
-        """Endpoint callback: periodic and pushed values go into the cache; transaction replies are read-path only."""
+        """Endpoint callback: periodic values go into the cache; transaction replies are read-path only."""
 
         def sink(frame: Frame, kind: FrameKind) -> None:
-            if kind is FrameKind.PERIODIC_VALUE:
-                origin: Origin = "periodic"
-            elif kind is FrameKind.UNSOLICITED_VALUE:
-                origin = "push"
-            else:
+            if kind is not FrameKind.PERIODIC_VALUE:
                 return  # a write acknowledgement must never populate the cache (Requirement 9.13)
             device_id = self._by_address.get((endpoint_key, frame.plant_address))
-            if device_id is None:
-                return
             entry = self._catalog.entry_by_object_id(frame.object_id)
-            if entry is None or entry.is_compound:
-                if origin == "push":
-                    self._unknown_objects[device_id] = self._unknown_objects.get(device_id, 0) + 1
+            if device_id is None or entry is None or entry.is_compound:
                 return
             try:
                 value = self._decode(entry, frame.payload)
@@ -637,7 +622,7 @@ class RctGateway:
                 value,
                 measured_at=measured_at,
                 received_monotonic=self._clock.monotonic(),
-                origin=origin,
+                origin="periodic",
             )
             # Passive, non-blocking fan-out AFTER the cache update: an observer failure must never
             # stop the cache from being filled nor damage the connection (Requirement: fail-safe).
@@ -779,8 +764,6 @@ class RctGateway:
         binding = self._device(device_id)
         entry = self._metric(name)
         key = (device_id, name)
-        if self._inbound:
-            return self._read_cached_only(binding, entry, key)
         if not fresh:
             cached = self._cache.get(key)
             if (
@@ -827,17 +810,6 @@ class RctGateway:
             return self._from_cache(
                 entry, key, cached, reason, "cached" if fresh else None
             )
-
-    def _read_cached_only(
-        self, binding: DeviceBinding, entry: RegistryEntry, key: tuple[str, str]
-    ) -> MetricReading:
-        """Inbound mode answers reads from pushed values only; nothing is sent to the inverter."""
-        cached = self._cache.get(key)
-        if cached is None or self._classify(key, cached) is CacheFreshness.EXPIRED:
-            binding.cache_misses += 1
-            raise InboundSendRefused(name=entry.name)
-        binding.cache_hits += 1
-        return self._from_cache(entry, key, cached, None, None)
 
     async def read_system(self, device_id: str, name: str) -> MetricReading:
         """Uncached, budget-exempt read that preserves the concrete device error (REQ-084)."""
@@ -1120,8 +1092,6 @@ class RctGateway:
     ) -> WriteOutcome:
         binding = self._device(device_id)
         entry = self._metric(name)
-        if self._inbound:
-            raise InboundSendRefused(name=name)
         self._allowlist.check(
             name, value, action=False
         )  # before the serializer is touched
@@ -1147,8 +1117,6 @@ class RctGateway:
     ) -> ActionOutcome:
         binding = self._device(device_id)
         entry = self._metric(name)
-        if self._inbound:
-            raise InboundSendRefused(name=name)
         self._allowlist.check(name, value, action=True)
         payload = self._encode(entry, value)
         log.warning(
@@ -1204,31 +1172,6 @@ class RctGateway:
         if result.frame is None:
             raise DeviceUnreachable()
         return decode_string(result.frame.payload, self._encoding)[0]
-
-    async def history_identity(self, device_id: str) -> str:
-        """Serial number that identifies the device for the history ledger (one read per session)."""
-        serial = await self.read_inverter_serial(device_id)
-        self.set_reported_serial(device_id, serial)
-        return serial
-
-    def history_idle(self, device_id: str) -> bool:
-        """True while no other request waits in the device's queue."""
-        return self._device(device_id).serializer.queue_length() == 0
-
-    def history_attachment(self, device_id: str) -> int | None:
-        """Connection epoch the history sync may query through now; None without a usable session.
-
-        Inbound mode needs an attached session; this never dials.
-        """
-        binding = self._device(device_id)
-        if self._inbound:
-            usable = binding.endpoint.has_session
-        else:
-            usable = self.device_status(device_id).state in (
-                DeviceState.OK,
-                DeviceState.DEGRADED,
-            )
-        return binding.endpoint.connection_epoch if usable else None
 
     def _trace_history_query(self, device_id: str, name: str, object_id: int) -> None:
         """Rate-limited DEBUG record of an outgoing compound-history query (no payload).
@@ -1329,10 +1272,6 @@ class RctGateway:
     def set_allowlist(self, allowlist: Allowlist) -> None:
         self._allowlist = allowlist
 
-    def unknown_objects(self, device_id: str) -> int:
-        """Pushed values dropped for an unknown or compound object id (inbound mode)."""
-        return self._unknown_objects.get(device_id, 0)
-
     def set_sample_sink(self, sink: MetricSampleSink | None) -> None:
         """Install (or clear) the passive observer the periodic value_sink notifies after the cache."""
         self._sample_sink = sink
@@ -1378,19 +1317,8 @@ class RctGateway:
         counters = binding.endpoint.counters_for(binding.entry.key)
         heartbeat = binding.heartbeat
         failures = heartbeat.consecutive_failures if heartbeat else 0
-        inbound_alive = False
         if binding.endpoint.maintenance():
             state = DeviceState.MAINTENANCE
-        elif self._inbound:
-            # No heartbeat read exists in inbound mode: liveness is the age of the last received frame.
-            last_frame = binding.endpoint.counters.last_frame_at
-            if last_frame is None:
-                state = DeviceState.STARTING
-            elif (self._clock.now() - last_frame).total_seconds() > self._inbound_liveness:
-                state = DeviceState.UNREACHABLE
-            else:
-                state = DeviceState.OK
-                inbound_alive = True
         elif heartbeat is None or (heartbeat.liveness_source is None and failures == 0):
             state = DeviceState.STARTING
         elif heartbeat.unreachable:
@@ -1407,9 +1335,6 @@ class RctGateway:
             >= self._foreign_threshold
         )
         source = heartbeat.liveness_source if heartbeat else None
-        if self._inbound:
-            failures = 0
-            source = LivenessSource.PERIODIC if inbound_alive else None
         return DeviceStatus(
             device_id,
             state,

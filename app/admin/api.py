@@ -33,9 +33,6 @@ from app.config import (
     MAX_DEVICES,
     Settings,
     TokenRole,
-    TransportMode,
-    format_validation_error,
-    listener_signature,
 )
 from app.dispatch.controller import ReconfigurationRejected
 from app.dispatch.models import DispatchState
@@ -49,7 +46,6 @@ from app.gateway.battery_inventory import (
 )
 from app.gateway.cache import CacheFreshness
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.history.gates import check_gate_dependencies, open_gate_store
 from app.hostnames import strip_ipv6_brackets
 from app.security.client_ip import ClientIpResolver
 from app.security.dependencies import source_address
@@ -143,13 +139,6 @@ _EDITABLE = (
             "devices",
             "bind_address",
             "bind_port",
-            "transport_mode",
-            "inbound_bind_address",
-            "inbound_port",
-            "inbound_allowed_peers",
-            "inbound_push_mode",
-            "inbound_pas_period_write",
-            "inbound_capture_enabled",
             "log_level",
             "behind_reverse_proxy",
             "trusted_proxies",
@@ -168,30 +157,7 @@ _EDITABLE = (
 # devices list is applied by that targeted rebuild.
 _DEVICE_LIVE_KEYS = frozenset({"devices"})
 # The one listener per process: applied by a debounced background re-exec after a graceful shutdown.
-_LISTENER_KEYS = frozenset(
-    {
-        "bind_address",
-        "bind_port",
-        "transport_mode",
-        "inbound_bind_address",
-        "inbound_port",
-        "inbound_allowed_peers",
-        "inbound_push_mode",
-        "inbound_pas_period_write",
-        "inbound_capture_enabled",
-    }
-)
-_INBOUND_KEYS = frozenset(
-    {
-        "transport_mode",
-        "inbound_bind_address",
-        "inbound_port",
-        "inbound_allowed_peers",
-        "inbound_push_mode",
-        "inbound_pas_period_write",
-        "inbound_capture_enabled",
-    }
-)
+_LISTENER_KEYS = frozenset({"bind_address", "bind_port"})
 _LIVE = (
     frozenset(
         {
@@ -229,13 +195,6 @@ _SESSION_ONLY_SETTINGS = frozenset(
         "devices",
         "docs_public",
         "bind_port",
-        "transport_mode",
-        "inbound_bind_address",
-        "inbound_port",
-        "inbound_allowed_peers",
-        "inbound_push_mode",
-        "inbound_pas_period_write",
-        "inbound_capture_enabled",
         "log_level",
     }
 )
@@ -690,13 +649,9 @@ def _settings_view(settings: Settings) -> dict[str, Any]:
         value = getattr(settings, key)
         if key == "devices":
             result[key] = [device.model_dump(mode="json") for device in value]
-        elif key in {
-            "trusted_proxies",
-            "metrics_trusted_sources",
-            "inbound_allowed_peers",
-        }:
+        elif key in {"trusted_proxies", "metrics_trusted_sources"}:
             result[key] = [str(item) for item in value]
-        elif key in {"bind_address", "inbound_bind_address"}:
+        elif key == "bind_address":
             result[key] = str(value)
         else:
             result[key] = value
@@ -1008,14 +963,8 @@ def _put_settings_locked(
     body: dict[str, Any], request: Request, session: dict | None
 ) -> dict:
     runtime = request.app.state.runtime
-    if {"bind_address", "bind_port"} & set(body):
+    if _LISTENER_KEYS & set(body):
         _check_listener(
-            runtime.settings, request.app.state.admin_desired_settings, body
-        )
-    if {"transport_mode", "inbound_push_mode"} & set(body):
-        _check_gates(request.app.state.admin_desired_settings, body)
-    if _INBOUND_KEYS & set(body):
-        _check_inbound_listener(
             runtime.settings, request.app.state.admin_desired_settings, body
         )
     write_generation = 0
@@ -1026,8 +975,6 @@ def _put_settings_locked(
         try:
             updated = _store(request).merge_operator_settings(previous, body)
         except ValidationError as exc:
-            if _INBOUND_KEYS & set(body):
-                raise HTTPException(400, format_validation_error(exc)) from exc
             raise HTTPException(400, "Invalid setting") from exc
         request.app.state.admin_desired_settings = updated
         changed_export_keys = {
@@ -1077,9 +1024,9 @@ def _put_settings_locked(
             write_warnings = {"write_restore_pending": pending}
     # The slow live reloads run outside _SETTINGS_LOCK so they cannot stall other settings requests.
     listener_changed = bool(_LISTENER_KEYS & set(body)) and (
-        listener_signature(updated) != listener_signature(runtime.settings)
+        (updated.bind_address, updated.bind_port)
+        != (runtime.settings.bind_address, runtime.settings.bind_port)
     )
-    pipeline_changed = "db_type" in body and not listener_changed and request.app.state.background_restart.pending()
     export_failure: HTTPException | None = None
     try:
         if changed_export_keys:
@@ -1104,12 +1051,10 @@ def _put_settings_locked(
                 f"listener {updated.bind_address}:{updated.bind_port}",
                 getattr(request.app.state, "loop", None),
             )
-        elif pipeline_changed:
-            request.app.state.background_restart.request("event pipeline", getattr(request.app.state, "loop", None))
     return {
         "settings": _pat_safe_view(updated, session),
         "live": sorted(_LIVE),
-        "applying": listener_changed or pipeline_changed,
+        "applying": listener_changed,
         **write_warnings,
     }
 
@@ -1119,23 +1064,6 @@ def _apply_log_level(previous: str, level: str) -> None:
     log.info("Log level changing from %s to %s", previous, level)
     logging.getLogger().setLevel(level)
     log.info("Log level is now %s", level)
-
-
-def _check_gates(desired: Settings, body: dict[str, Any]) -> None:
-    """Refuse a mode switch that a no_go gate rules out, before anything is saved."""
-    try:
-        candidate = Settings.model_validate({**desired.model_dump(), **body})
-    except ValidationError:
-        return  # the model validation of the merge reports the malformed value
-    if candidate.transport_mode is not TransportMode.INBOUND:
-        return
-    try:
-        check_gate_dependencies(candidate, open_gate_store(candidate))
-    except ConfigError as exc:
-        raise HTTPException(
-            409,
-            str(exc.context.get("detail", "A hardware gate rules this setting out.")),
-        ) from exc
 
 
 def _check_listener(running: Settings, desired: Settings, body: dict[str, Any]) -> None:
@@ -1158,38 +1086,6 @@ def _check_listener(running: Settings, desired: Settings, body: dict[str, Any]) 
     )
     if reason is not None:
         raise HTTPException(409, f"{reason} The previous listener stays active.")
-
-
-def _check_inbound_listener(
-    running: Settings, desired: Settings, body: dict[str, Any]
-) -> None:
-    """Refuse an inbound listener that clashes with the HTTP port or cannot be bound, before saving."""
-    try:
-        candidate = Settings.model_validate({**desired.model_dump(), **body})
-    except ValidationError:
-        return  # the model validation of the merge reports the malformed value
-    if candidate.transport_mode is not TransportMode.INBOUND:
-        return
-    address, port = str(candidate.inbound_bind_address), candidate.inbound_port
-    if port == candidate.bind_port:
-        raise HTTPException(
-            409,
-            "The inbound port must differ from the HTTP port. The previous settings stay active.",
-        )
-    inbound_running = running.transport_mode is TransportMode.INBOUND
-    if inbound_running and (address, port) == (
-        str(running.inbound_bind_address),
-        running.inbound_port,
-    ):
-        return
-    reason = probe_listener(
-        address,
-        port,
-        port_unchanged=inbound_running and port == running.inbound_port,
-        current_address=str(running.inbound_bind_address) if inbound_running else None,
-    )
-    if reason is not None:
-        raise HTTPException(409, f"{reason} The previous settings stay active.")
 
 
 class _TransitionBusy(RuntimeError):

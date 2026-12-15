@@ -76,16 +76,6 @@ class FreshPeriodicMode(StrEnum):
     REJECT = "reject"
 
 
-class TransportMode(StrEnum):
-    OUTBOUND = "outbound"
-    INBOUND = "inbound"
-
-
-class InboundPushMode(StrEnum):
-    RECEIVE_ONLY = "receive_only"
-    REGISTERED_PUSH = "registered_push"
-
-
 class DbType(StrEnum):
     INFLUXDB_V2 = "influxdb_v2"
     QUESTDB = "questdb"
@@ -257,13 +247,6 @@ _SECURITY_RELEVANT_ENV_NAMES = frozenset(
         "DISPATCH_SOC_STRATEGY_EXTERNAL_CODE",
         "DISPATCH_BATTERY_DISCHARGE_POSITIVE",
         "DISPATCH_GRID_IMPORT_POSITIVE",
-        "TRANSPORT_MODE",
-        "INBOUND_BIND_ADDRESS",
-        "INBOUND_PORT",
-        "INBOUND_ALLOWED_PEERS",
-        "INBOUND_PUSH_MODE",
-        "INBOUND_PAS_PERIOD_WRITE",
-        "INBOUND_CAPTURE_ENABLED",
     }
 )
 
@@ -312,37 +295,8 @@ OPERATOR_FIELDS = frozenset(
         "questdb_downsampling",
         "questdb_raw_retention_days",
         "questdb_retention_days",
-        "event_export_enabled",
-        "event_spool_enabled",
-        "history_sync_enabled",
-        "history_retention_days",
-        "influxdb_history_bucket",
-        "influxdb_history_shared_bucket",
-        "history_ledger_db_path",
     }
 )
-
-
-def listener_signature(settings: Settings) -> tuple[object, ...]:
-    """What the process binds to; a change needs the listener restart. Inbound keys count only in inbound mode."""
-    inbound = (
-        (
-            settings.inbound_bind_address,
-            settings.inbound_port,
-            tuple(str(peer) for peer in settings.inbound_allowed_peers),
-            settings.inbound_push_mode,
-            settings.inbound_pas_period_write,
-            settings.inbound_capture_enabled,
-        )
-        if settings.transport_mode is TransportMode.INBOUND
-        else ()
-    )
-    return (
-        settings.bind_address,
-        settings.bind_port,
-        settings.transport_mode,
-        *inbound,
-    )
 
 
 class _OperatorOnly:
@@ -586,34 +540,12 @@ class Settings(BaseSettings):
         365, ge=0, le=36_500
     )  # total retention; 0 keeps everything
 
-    # Inbound push gateway. Idle timeout, session limit, queue, spool and capture bounds are fixed
-    # code defaults, not settings.
-    transport_mode: TransportMode = TransportMode.OUTBOUND
-    inbound_bind_address: IPvAnyAddress = IPv4Address(0)
-    inbound_port: int = Field(8899, ge=1, le=65535)
-    inbound_allowed_peers: list[IPvAnyNetwork] = Field(
-        default_factory=list, max_length=64
-    )
-    inbound_push_mode: InboundPushMode = InboundPushMode.RECEIVE_ONLY
-    inbound_pas_period_write: bool = False
-    inbound_capture_enabled: bool = False
-    event_export_enabled: bool = False
-    event_spool_enabled: bool = False
-    history_sync_enabled: bool = False
-    history_retention_days: int = Field(
-        0, ge=0, le=36_500
-    )  # 0 keeps the history forever
-    influxdb_history_bucket: str | None = None
-    influxdb_history_shared_bucket: bool = False
-    history_ledger_db_path: Path = _PROJECT_DIR / "data" / "rct-history.db"
-
     @field_validator(
         "db_type",
         "influxdb_hostname",
         "influxdb_port",
         "influxdb_organization",
         "influxdb_bucket",
-        "influxdb_history_bucket",
         "influxdb_token",
         "questdb_hostname",
         "questdb_port",
@@ -641,7 +573,6 @@ class Settings(BaseSettings):
     @field_validator(
         "trusted_proxies",
         "metrics_trusted_sources",
-        "inbound_allowed_peers",
         "periodic_metrics",
         "metrics_exposed_names",
         mode="before",
@@ -761,83 +692,7 @@ class Settings(BaseSettings):
             )
         self._check_devices()
         self._check_export()
-        self._check_inbound()
         return self
-
-    @property
-    def event_export_active(self) -> bool:
-        return self.db_type is not None and (
-            self.event_export_enabled or self.transport_mode is TransportMode.INBOUND
-        )
-
-    @property
-    def event_spool_active(self) -> bool:
-        return self.event_export_active and (
-            self.event_spool_enabled or self.transport_mode is TransportMode.INBOUND
-        )
-
-    def _check_inbound(self) -> None:
-        if self.transport_mode is TransportMode.INBOUND:
-            if not self.inbound_allowed_peers:
-                raise ValueError(
-                    "INBOUND_ALLOWED_PEERS is required for TRANSPORT_MODE=inbound"
-                )
-            for device in self.devices:
-                if not self._host_is_allowed_peer(device.host):
-                    raise ValueError(
-                        f"device {device.device_id!r}: host must be an IP address inside INBOUND_ALLOWED_PEERS "
-                        "for TRANSPORT_MODE=inbound"
-                    )
-            hosts = [key.host for key in self.endpoints]
-            if len(set(hosts)) != len(hosts):
-                raise ValueError(
-                    "TRANSPORT_MODE=inbound ignores the device port: devices that share "
-                    "a host must also share a port"
-                )
-            if self.enable_automatic_dispatch:
-                raise ValueError(
-                    "ENABLE_AUTOMATIC_DISPATCH must be false for TRANSPORT_MODE=inbound"
-                )
-            if self.enable_write_support:
-                _warn_once(
-                    "ENABLE_WRITE_SUPPORT is ignored for TRANSPORT_MODE=inbound: nothing is written to the inverter"
-                )
-                self.enable_write_support = False
-        if (
-            self.inbound_pas_period_write
-            and self.inbound_push_mode is not InboundPushMode.REGISTERED_PUSH
-        ):
-            raise ValueError(
-                "INBOUND_PAS_PERIOD_WRITE requires INBOUND_PUSH_MODE=registered_push"
-            )
-        if (
-            self.event_export_enabled or self.history_sync_enabled
-        ) and self.db_type is None:
-            raise ValueError(
-                "EVENT_EXPORT_ENABLED and HISTORY_SYNC_ENABLED require DB_TYPE"
-            )
-        if self.db_type is DbType.INFLUXDB_V2:
-            if (
-                self.history_sync_enabled
-                and not self.influxdb_history_bucket
-                and not self.influxdb_history_shared_bucket
-            ):
-                raise ValueError(
-                    "INFLUXDB_HISTORY_BUCKET is required for HISTORY_SYNC_ENABLED unless "
-                    "INFLUXDB_HISTORY_SHARED_BUCKET=true"
-                )
-            if self.influxdb_history_shared_bucket:
-                _warn_once(
-                    "INFLUXDB_HISTORY_SHARED_BUCKET=true: the retention of the InfluxDB bucket also applies "
-                    "to the history"
-                )
-
-    def _host_is_allowed_peer(self, host: str) -> bool:
-        try:
-            address = ip_address(host)
-        except ValueError:
-            return False
-        return any(address in network for network in self.inbound_allowed_peers)
 
     def _check_export(self) -> None:
         if self.db_type is DbType.INFLUXDB_V2:

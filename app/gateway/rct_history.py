@@ -4,8 +4,8 @@
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
 
-"""RCT side of the history: the logger transport of ``gillbates-rct-history``, the daily-consumption
-history port (logger.day_eload_log_ts) and the commissioning-date proxy.
+"""RCT side of the history: the daily-consumption history port (logger.day_eload_log_ts) and the
+commissioning-date proxy.
 
 Hardware samples confirm Wh and show that day-entry timestamps and query boundaries encode
 local wall-clock dates as UTC-labelled values.
@@ -17,17 +17,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from gillbates_rct_history import (
-    LoggerPoint,
-    LoggerRejectedError,
-    LoggerSeries,
-    LoggerTimeoutError,
-    LoggerTransport,
-    resolve_day_points,
-    wire_label,
-)
+from gillbates_rct_history import resolve_day_points, wire_label
 
-from app.errors import DeviceTimeout, ProtocolError
 from app.gateway.history import DailyConsumptionReading
 from app.gateway.rct import RctGateway
 
@@ -36,38 +27,6 @@ DAY_LOAD_LOG_METRIC = "logger_day_eload_log_ts"
 MAX_PLAUSIBLE_DAY_WH = 1_000_000.0
 
 log = logging.getLogger(__name__)
-
-
-class RctLoggerTransport:
-    """The ``LoggerTransport`` of one inverter, over the gateway's read-only logger query."""
-
-    def __init__(self, gateway: RctGateway, device_id: str) -> None:
-        self._gateway = gateway
-        self._device_id = device_id
-
-    async def query_logger(self, series: LoggerSeries, before: datetime) -> Sequence[LoggerPoint]:
-        try:
-            return await self._gateway.query_history_series(self._device_id, series.name, before)
-        except DeviceTimeout as exc:
-            raise LoggerTimeoutError(str(exc)) from exc
-        except ProtocolError as exc:
-            raise LoggerRejectedError(str(exc)) from exc
-
-
-class RctHistorySource:
-    """What the history sync engine needs from the device side, backed by the gateway."""
-
-    def __init__(self, gateway: RctGateway) -> None:
-        self._gateway = gateway
-
-    async def history_identity(self, device_id: str) -> str:
-        return await self._gateway.history_identity(device_id)
-
-    def history_idle(self, device_id: str) -> bool:
-        return self._gateway.history_idle(device_id)
-
-    def logger_transport(self, device_id: str) -> LoggerTransport:
-        return RctLoggerTransport(self._gateway, device_id)
 
 
 class RctDailyConsumptionHistory:
