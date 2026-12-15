@@ -19,7 +19,7 @@
   // that actually failed instead of always blaming the host.
   function deviceProblem(device) {
     const host = String(device.host || '').trim();
-    if (!host) return { field: 'host', message: settingsDraft.transport_mode === 'inbound' ? 'Enter the source IP address of the inverter.' : 'Enter an IP address or host name.' };
+    if (!host) return { field: 'host', message: 'Enter an IP address or host name.' };
     if (!HOST_PATTERN.test(host)) return { field: 'host', message: 'Enter a plain IP address or host name, without scheme or path.' };
     const port = Number(device.port);
     // Port and network-id bounds mirror app/admin/api.py (`_normalize_devices`: 1..65535, and
@@ -64,8 +64,6 @@
   // Set on a successful add, read when the inverters modal closes: the on-close success toast the
   // operator asked for. Reset on open ('shown.bs.modal') so a later open starts clean.
   let inverterAddedSinceOpen = false;
-  // In inbound mode the inverter connects to the gateway, so the entry is the inverter's source IP.
-  const hostLabel = () => (settingsDraft.transport_mode === 'inbound' ? 'Source IP address' : 'IP address or host name');
   const deviceLabel = (entry) => `${String(entry.host).trim()}:${entry.port}`;
   const RESET_NOTE = 'its verification evidence, Engineering Mode and operating mode are reset and its connection is closed';
 
@@ -271,8 +269,8 @@
     const hostInput = element('input', 'form-control');
     hostInput.id = 'device-new-host';
     hostInput.dataset.field = 'host';
-    hostInput.setAttribute('aria-label', hostLabel());
-    hostInput.placeholder = hostLabel();
+    hostInput.setAttribute('aria-label', 'IP address or host name');
+    hostInput.placeholder = 'IP address or host name';
     hostInput.autocomplete = 'off';
     hostCol.append(hostInput);
     const portCol = element('div', 'col-6 col-sm-3');

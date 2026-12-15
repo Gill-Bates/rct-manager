@@ -7,7 +7,7 @@ settings are managed in the admin GUI and persisted in `data/rct.db`; the
 Internal tuning (timeouts, retries, cache, limits, intervals) is fixed in code.
 
 Changes autosave and show a toast and take effect on their own; a changed listen address or port
-is switched in the background and the page reconnects. Only the inverter list, the Inbound Push Gateway card and the TSDB export
+is switched in the background and the page reconnects. Only the inverter list and the TSDB export
 fields need **Apply changes** (see [Devices](#devices)); the TSDB **Enable export** switch applies
 immediately. Leaving a page with unapplied changes discards them without a warning.
 
@@ -58,10 +58,6 @@ GUI only (default off); the **Inverters** page controls write access and the app
 Default: `true`
 
 Serve the Prometheus endpoint `GET /metrics`. Set to `false` to answer 404.
-
-## Inbound Push Gateway (optional)
-
-On the GUI **TSDB** page the **Inbound Push Gateway** card switches the mode in which the inverter connects to this service. **Enable inbound gateway** reveals **Allowed peers**, **Listen address**, **Listen port**, **Push mode**, **Write PAS period** and **Capture frames**. **Apply and restart** asks for confirmation, saves the values and restarts the service gracefully. No environment variable is needed; see [Inbound Push Gateway](../architecture/inbound-gateway.md).
 
 ## Push export (optional)
 

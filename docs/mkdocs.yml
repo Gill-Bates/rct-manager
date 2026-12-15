@@ -164,8 +164,6 @@ nav:
     - Setup: development/setup.md
     - Architecture: development/architecture.md
     - Consumption Forecast: development/consumption-forecast.md
-  - Architecture:
-    - Inbound Push Gateway: architecture/inbound-gateway.md
   - Reference:
     - Hardware Verification: reference/hardware-verification.md
     - Transport Diagnostics: reference/transport-diagnostics.md

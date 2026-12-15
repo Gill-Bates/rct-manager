@@ -56,24 +56,6 @@ repeating it.
 | Calibration registers (`power_mng_calib_charge_power`, `power_mng_bat_calib_*`, `bat_mng_struct_bat_calib_soc_thresh*`) | Unverified  | Named in the protocol; none is verified as "last calibrated usable capacity". Recorded read-only, not used.                                                                                                    |
 | `power_mng_battery_type` codes                                                                                          | Unsupported | Not used.                                                                                                                                                                                                      |
 
-### Inbound gateway
-
-Status of the assumptions behind the inbound mode; the numbering follows [Inbound Push Gateway](../architecture/inbound-gateway.md#protocol-assumptions). Hardware gates G1 to G4 stay `open` until an operator sets them with a capture.
-
-| Feature or assumption | Status | Evidence and consequence |
-| --- | --- | --- |
-| P3: The inverter opens the portal connection outbound to the gateway (test H1) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P4: The gateway channel uses the same frame format as the local port (H2) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P5: `AT+\r` comes from the WLAN/serial module and is never answered (H2) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P6: The inverter sends measurement frames unprompted after connecting (H3, gate G2) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P7: The portal takes the client role and the inverter answers requests (H4, H7, gate G3) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P9: `READ_PERIODICALLY` works on the gateway channel (H5, gate G4) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P13: Unit, period semantics, time encoding and grid of the minute, month and year loggers (H8) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P14: Backward paging ends with an empty or non-older answer on devices with long history (H8) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P15: The channel identifies the plant by serial number (H4) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P16: Keepalive, idle timeout and reconnect rhythm of the inverter (H6) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-| P17: Which `wifi.*` object holds the portal address (read-only, never written) | Unverified | No hardware evidence. The dependent feature is gated and reported as unverified. |
-
 ### Protocol
 
 | Feature or assumption                                                                                  | Status     | Evidence and consequence                                                                                    |

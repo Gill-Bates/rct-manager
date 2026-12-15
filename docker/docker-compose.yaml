@@ -6,8 +6,6 @@ services:
     stop_grace_period: 1m
     ports:
       - "127.0.0.1:${RCT_API_PORT:-8000}:8000"
-      # Inbound gateway: the inverter connects here once it is enabled on the GUI TSDB page; RCT_INBOUND_PORT sets the host side only
-      - "${RCT_INBOUND_PORT:-8899}:8899"
     environment:
       HMAC_SECRET: ${HMAC_SECRET:?HMAC_SECRET must be set} # head -c 32 /dev/urandom | base64
       BIND_ADDRESS: 0.0.0.0
