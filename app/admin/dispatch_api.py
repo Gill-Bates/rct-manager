@@ -88,7 +88,7 @@ def _governed(record: CapabilityRecord, field_name: str):
     return getattr(record, field_name)
 
 
-def _misplaced_evidence(name: CapabilityName, body: "CapabilityUpdate") -> list[str]:
+def _misplaced_evidence(name: CapabilityName, body: CapabilityUpdate) -> list[str]:
     """Evidence fields the caller set explicitly on a capability that does not govern them.
 
     Storing such a value would echo it back from GET while the adapter ignores it entirely, so the
@@ -267,7 +267,7 @@ class CapabilityResponse(BaseModel):
     note: str | None
 
     @classmethod
-    def from_domain(cls, record: CapabilityRecord) -> "CapabilityResponse":
+    def from_domain(cls, record: CapabilityRecord) -> CapabilityResponse:
         return cls(
             device_id=record.device_id,
             name=record.name,

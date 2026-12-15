@@ -109,7 +109,7 @@ class WeatherConfig(BaseModel):
         return trimmed
 
     @model_validator(mode="after")
-    def _require_complete_when_enabled(self) -> "WeatherConfig":
+    def _require_complete_when_enabled(self) -> WeatherConfig:
         if not self.enabled:
             return self
         missing = [

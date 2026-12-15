@@ -40,7 +40,7 @@ class TransactionRequest:
     idempotent: bool = False  # registry flag; conservative default blocks automatic write retries
     is_action: bool = False  # action variables are never retried automatically
     abandoned: bool = False
-    charge: "BudgetHandle | None" = None  # released by the serializer unless the transaction starts
+    charge: BudgetHandle | None = None  # released by the serializer unless the transaction starts
     read_total_timeout_seconds: float | None = None  # overrides RetryConfig for this read (bounded readbacks)
 
 

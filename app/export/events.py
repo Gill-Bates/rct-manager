@@ -75,14 +75,14 @@ class EventStats:
     pushes_error: int = 0
     exported: int = 0
     spooled: int = 0
-    queue: "EventQueue | None" = None
+    queue: EventQueue | None = None
     held: int = 0
     spool_limit: int = 0
     export_failures: int = 0
     spool_failing: bool = False
 
     @classmethod
-    def new(cls) -> "EventStats":
+    def new(cls) -> EventStats:
         return cls(dropped=Counter({reason: 0 for reason in DROP_REASONS}))
 
     @property

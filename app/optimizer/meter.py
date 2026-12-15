@@ -77,7 +77,7 @@ class MeterStats:
     cross_check_mismatches: int = 0
     unattributed_wh: float = 0.0
 
-    def merge(self, other: "MeterStats") -> None:
+    def merge(self, other: MeterStats) -> None:
         for name in self.__slots__:
             setattr(self, name, getattr(self, name) + getattr(other, name))
 

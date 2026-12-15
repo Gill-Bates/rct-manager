@@ -33,7 +33,7 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           # Matches requires-python in pyproject.toml and the Dockerfile base.
-          python-version: '3.13'
+          python-version: '3.14'
           cache: pip
           cache-dependency-path: pyproject.toml
 
@@ -73,7 +73,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       # actionlint only checks the run: blocks when shellcheck is on PATH; if a
       # runner image drops it, that check would silently disappear.

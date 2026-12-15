@@ -30,7 +30,7 @@ ANONYMOUS = Principal(None, TokenRole.READ_WRITE)
 
 
 class TokenStore:
-    def __init__(self, *, auth_required: bool = True, admin_store: "AdminStore | None" = None) -> None:
+    def __init__(self, *, auth_required: bool = True, admin_store: AdminStore | None = None) -> None:
         self._auth_required = auth_required
         self._admin_store = admin_store
 

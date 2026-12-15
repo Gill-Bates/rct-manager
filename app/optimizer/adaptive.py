@@ -330,7 +330,7 @@ class _Replay:
         )
 
     # -- replay -------------------------------------------------------------------------------
-    def run(self, now: datetime) -> "_Replay":
+    def run(self, now: datetime) -> _Replay:
         self.end = floor_to_bucket(now)
         if not self.observed:
             return self

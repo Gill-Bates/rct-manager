@@ -138,7 +138,7 @@ def test_setup_aborts_immediately_when_a_failed_request_dropped_the_connection()
 class _VirtualTimeSelector(selectors.DefaultSelector):
     """Instead of blocking until the next timer, jump the loop's time there: no real waiting."""
 
-    loop: "_VirtualTimeLoop"
+    loop: _VirtualTimeLoop
 
     def select(self, timeout: float | None = None):
         events = super().select(0)

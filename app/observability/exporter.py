@@ -161,7 +161,7 @@ class MetricsExporter:
         self._endpoints = list(views)
 
     @staticmethod
-    def _accumulate_histogram(into: "Histogram", source: "Histogram") -> None:
+    def _accumulate_histogram(into: Histogram, source: Histogram) -> None:
         """Add one histogram's observations into a carry-over histogram sharing the same bounds."""
         for i, n in enumerate(source.counts):
             into.counts[i] += n

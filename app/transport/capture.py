@@ -68,7 +68,7 @@ class _Session:
 class SessionCapture:
     """Write handle of one session; every call is a no-op once the session was evicted."""
 
-    def __init__(self, recorder: "CaptureRecorder", session: _Session, key: tuple[str, int]) -> None:
+    def __init__(self, recorder: CaptureRecorder, session: _Session, key: tuple[str, int]) -> None:
         self._recorder = recorder
         self._session = session
         self._key = key

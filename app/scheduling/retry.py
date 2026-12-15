@@ -31,7 +31,7 @@ def backoff_seconds(attempt: int, cfg: RetryConfig) -> float:
     return min(cfg.backoff_initial_ms * 2 ** (attempt - 2), cfg.backoff_max_ms) / 1000
 
 
-async def cancel_and_wait(*tasks: "asyncio.Future[object]") -> None:
+async def cancel_and_wait(*tasks: asyncio.Future[object]) -> None:
     """Cancel and drain helper tasks so none outlives its cancelled owner (e.g. the endpoint lock)."""
     for t in tasks:
         t.cancel()

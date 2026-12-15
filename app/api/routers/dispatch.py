@@ -68,7 +68,7 @@ class DispatchBody(BaseModel):
     expected_operation_id: str | None = Field(None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
-    def _mode_consistency(self) -> "DispatchBody":
+    def _mode_consistency(self) -> DispatchBody:
         if self.mode is DispatchMode.HOLD:
             if self.target_soc_percent is not None:
                 raise ValueError("target_soc_percent must be omitted for mode hold")
@@ -118,7 +118,7 @@ class DispatchStatusResponse(BaseModel):
     replaced: bool
 
     @classmethod
-    def from_domain(cls, status: DispatchStatus) -> "DispatchStatusResponse":
+    def from_domain(cls, status: DispatchStatus) -> DispatchStatusResponse:
         return cls(
             **{
                 name: getattr(status, name)

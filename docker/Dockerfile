@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Keep the same Python minor version in the build and runtime stages.
-ARG PYTHON_IMAGE=python:3.13-slim
+ARG PYTHON_IMAGE=python:3.14-slim
 
 # --- Build stage: virtual environment with the runtime dependencies ---------
 FROM ${PYTHON_IMAGE} AS build

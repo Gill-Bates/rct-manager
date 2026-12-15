@@ -63,7 +63,7 @@ class HistoryReporter:
     def __init__(
         self,
         ledger: LedgerDb,
-        engine: "HistorySyncEngine",
+        engine: HistorySyncEngine,
         devices: Callable[[], Sequence[str]],
         gates: Callable[[], GateStore | None],
         *,

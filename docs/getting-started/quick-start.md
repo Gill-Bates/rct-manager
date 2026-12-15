@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Python 3.13 or newer (or Docker, see [Docker](docker.md)).
+- Python 3.14 or newer (or Docker, see [Docker](docker.md)).
 - Network access to the inverter's TCP port 8899.
 - The packaged protocol catalog (installed with the application).
 

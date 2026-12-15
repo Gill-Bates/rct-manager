@@ -206,7 +206,7 @@ class _Parts:
     event_sink: EventSink | None = None
     event_spool: EventSpool | None = None
 
-    def adopt(self, graph: "_DeviceGraph") -> None:
+    def adopt(self, graph: _DeviceGraph) -> None:
         """Replace the shared lists in place: ShutdownCoordinator and the lifespan hold references."""
         for name in _GRAPH_FIELDS:
             target = getattr(self, name)
@@ -2060,7 +2060,7 @@ class _DispatchBundle:
     energy_modes: dict[str, ModeRecord]
 
 
-def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> "_DispatchBundle":
+def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> _DispatchBundle:
     """Build an unpublished dispatch bundle; used at boot and on a live enable.
 
     Does the synchronous DB inits/reads and constructs the controller, store, readings and shutdown
@@ -2125,7 +2125,7 @@ def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> "_DispatchBund
     )
 
 
-def _publish_dispatch(runtime: Runtime, bundle: "_DispatchBundle") -> None:
+def _publish_dispatch(runtime: Runtime, bundle: _DispatchBundle) -> None:
     """Install a built ``_DispatchBundle`` into the shared ``runtime`` and the ShutdownCoordinator.
 
     All assignments run together, on the event loop (or on the main thread at boot, before the loop

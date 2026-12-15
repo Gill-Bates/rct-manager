@@ -61,7 +61,7 @@ class Target:
     @classmethod
     def from_settings(
         cls, settings: Settings, *, bucket: str | None = None
-    ) -> "Target":
+    ) -> Target:
         endpoint = settings.export_endpoint()
         if endpoint is None:
             raise ValueError("export is disabled")

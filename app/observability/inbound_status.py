@@ -81,13 +81,13 @@ class InboundStatus:
     def __init__(
         self,
         *,
-        settings: Callable[[], "Settings"],
-        device_endpoints: Callable[[], Iterable[tuple["DeviceEntry", "TransportEndpoint"]]],
+        settings: Callable[[], Settings],
+        device_endpoints: Callable[[], Iterable[tuple[DeviceEntry, TransportEndpoint]]],
         registrations: Callable[[str], int],
         unknown_objects: Callable[[str], int],
-        registry: Callable[[], "SessionRegistry | None"],
-        listener: Callable[[], "InboundListener | None"],
-        events: Callable[[], "EventStats | None"],
+        registry: Callable[[], SessionRegistry | None],
+        listener: Callable[[], InboundListener | None],
+        events: Callable[[], EventStats | None],
         capture_enabled: Callable[[], bool],
     ) -> None:
         self._settings = settings
@@ -101,7 +101,7 @@ class InboundStatus:
         self._idle_high_water = 0
         self.history: HistoryStatusSource | None = None
 
-    def _pairs(self) -> list[tuple["DeviceEntry", "TransportEndpoint"]]:
+    def _pairs(self) -> list[tuple[DeviceEntry, TransportEndpoint]]:
         return list(self._device_endpoints())
 
     def _policies(self) -> list[Any]:

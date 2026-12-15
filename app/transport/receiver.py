@@ -114,7 +114,7 @@ class Receiver:
         on_bootloader: Callable[[], None],
         crc_log: CrcLogRateLimiter | None = None,
         chunk_size: int = 4096,
-        capture: "SessionCapture | None" = None,
+        capture: SessionCapture | None = None,
     ) -> None:
         self._capture = capture
         self._parser = parser

@@ -53,7 +53,7 @@ class PlanSlotResponse(BaseModel):
     reason: str
 
     @classmethod
-    def of(cls, slot: EnergyPlanSlot) -> "PlanSlotResponse":
+    def of(cls, slot: EnergyPlanSlot) -> PlanSlotResponse:
         return cls(
             start=slot.start,
             end=slot.end,
@@ -75,7 +75,7 @@ class DataAgeResponse(BaseModel):
     battery_seconds: float | None
 
     @classmethod
-    def of(cls, age: DataAge) -> "DataAgeResponse":
+    def of(cls, age: DataAge) -> DataAgeResponse:
         return cls(
             spot_seconds=age.spot_seconds,
             solar_seconds=age.solar_seconds,

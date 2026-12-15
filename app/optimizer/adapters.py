@@ -106,7 +106,7 @@ class DryRunResult:
     """
 
     status: PlanStatus
-    plan: "object | None"  # EnergyPlan, kept loose so this module needs no plan type at the boundary
+    plan: object | None  # EnergyPlan, kept loose so this module needs no plan type at the boundary
     window: ForecastWindow
     detail: str | None = None
     horizon: timedelta = timedelta(0)
@@ -114,7 +114,7 @@ class DryRunResult:
     consumption_history_available: bool | None = None
     forecast_confidence: ForecastConfidence | None = None
     # The BatteryState snapshot the plan was computed from; None while it could not be built.
-    battery_state: "BatteryState | None" = None
+    battery_state: BatteryState | None = None
 
 
 class BatteryCapacityUnavailable(Exception):

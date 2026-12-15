@@ -109,7 +109,7 @@ python -m app  # or run the container, see Docker
 
 | Topic | Summary |
 | --- | --- |
-| Language | Python 3.13+, FastAPI, Uvicorn |
+| Language | Python 3.14+, FastAPI, Uvicorn |
 | Devices | 1 to 32 inverter endpoints, configured in the GUI |
 | Authentication | Personal access tokens (`pat_...`) as bearer tokens, fail-closed by default |
 | Administration | Web GUI: Overview, Inverters, Energy Manager, TSDB, Prometheus, API tokens, Settings, About |

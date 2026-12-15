@@ -232,7 +232,7 @@ class RegistryCatalog:
         self._by_id = {e.object_id: e for e in registry.entries}
 
     @classmethod
-    def from_file(cls, path: Path) -> "RegistryCatalog":
+    def from_file(cls, path: Path) -> RegistryCatalog:
         return cls(ObjectRegistry.load(path))
 
     def _neutral(self, name: str) -> RegistryEntry:

@@ -398,7 +398,7 @@ _SNAPSHOT_REQUIRED: frozenset[DispatchState] = frozenset(
 )
 
 
-def validate_record_invariants(record: "DispatchRecord") -> None:
+def validate_record_invariants(record: DispatchRecord) -> None:
     """Reject state/intent/snapshot/restore_required combinations the state machine cannot have
     produced itself (C5). Called only at the persistence boundary (``from_dict``), not on every
     in-memory transition the controller makes under its own control.
@@ -472,7 +472,7 @@ class DispatchRecord:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict) -> "DispatchRecord":
+    def from_dict(cls, data: dict) -> DispatchRecord:
         """Fail-closed deserialization (C1): a record that cannot be read whole is never silently
         treated as a clean IDLE record. Missing or malformed safety-deciding fields raise
         ``DispatchRecordCorrupt`` instead of being defaulted.

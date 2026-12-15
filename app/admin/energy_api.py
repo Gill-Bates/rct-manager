@@ -192,7 +192,7 @@ class SocTargetPolicyView(BaseModel):
     note: str | None
 
     @classmethod
-    def from_domain(cls, policy: SocTargetPolicy) -> "SocTargetPolicyView":
+    def from_domain(cls, policy: SocTargetPolicy) -> SocTargetPolicyView:
         return cls(
             mode=policy.mode,
             below_margin_percent=policy.below_margin_percent,
@@ -763,7 +763,7 @@ class FeeRegionView(BaseModel):
     label: str
 
     @classmethod
-    def from_domain(cls, region: FeeRegion) -> "FeeRegionView":
+    def from_domain(cls, region: FeeRegion) -> FeeRegionView:
         return cls(code=region.code, label=region.label)
 
 
@@ -783,7 +783,7 @@ class SpotMarketConfigView(BaseModel):
     price_unit: PriceUnit  # the source unit the provider reports, read-only in the UI
 
     @classmethod
-    def from_domain(cls, config: SpotMarketConfig) -> "SpotMarketConfigView":
+    def from_domain(cls, config: SpotMarketConfig) -> SpotMarketConfigView:
         return cls(
             enabled=config.enabled,
             provider=config.provider,
@@ -1556,7 +1556,7 @@ class WeatherConfigView(BaseModel):
     @classmethod
     def from_domain(
         cls, config: WeatherConfig, *, location_attribution: str | None = None
-    ) -> "WeatherConfigView":
+    ) -> WeatherConfigView:
         meta_kwargs: dict = {
             "source": _SOLAR_SOURCE,
             "azimuth_convention": "0° = south, -90° = east, +90° = west, ±180° = north",
@@ -1636,7 +1636,7 @@ class WeatherLocationView(BaseModel):
     postal_code: str | None = None
 
     @classmethod
-    def from_domain(cls, result: GeocodingResult) -> "WeatherLocationView":
+    def from_domain(cls, result: GeocodingResult) -> WeatherLocationView:
         return cls(
             name=result.name,
             latitude=result.latitude,

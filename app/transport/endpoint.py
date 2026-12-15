@@ -120,7 +120,7 @@ class TransportEndpoint:
         connector: Connector | None = None,
         on_value: Callable[[Frame, FrameKind], None] | None = None,
         send_policy: SendPolicy | None = None,
-        capture: "CaptureRecorder | None" = None,
+        capture: CaptureRecorder | None = None,
     ) -> None:
         self.endpoint_id = endpoint_id
         self._key = key

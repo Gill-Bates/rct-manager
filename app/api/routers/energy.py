@@ -85,7 +85,7 @@ class EnergyCommandBody(BaseModel):
     max_power_w: float | None = Field(None, gt=0, le=MAX_POWER_W, allow_inf_nan=False)
 
     @model_validator(mode="after")
-    def _action_consistency(self) -> "EnergyCommandBody":
+    def _action_consistency(self) -> EnergyCommandBody:
         if self.action in (EnergyAction.CHARGE, EnergyAction.DISCHARGE):
             if self.target_soc_percent is None:
                 raise ValueError(
@@ -109,7 +109,7 @@ class ReadingResponse(BaseModel):
     stale: bool
 
     @classmethod
-    def from_domain(cls, reading: DeviceReading) -> "ReadingResponse":
+    def from_domain(cls, reading: DeviceReading) -> ReadingResponse:
         return cls(
             value=reading.value, age_seconds=reading.age_seconds, stale=reading.stale
         )
@@ -124,7 +124,7 @@ class ReadingsResponse(BaseModel):
     battery_power_w: ReadingResponse
 
     @classmethod
-    def from_domain(cls, readings: EnergyReadings) -> "ReadingsResponse":
+    def from_domain(cls, readings: EnergyReadings) -> ReadingsResponse:
         return cls(
             **{
                 name: ReadingResponse.from_domain(getattr(readings, name))
@@ -168,7 +168,7 @@ class EnergyStatusResponse(BaseModel):
     actions: list[ActionAvailabilityResponse]
 
     @classmethod
-    def from_domain(cls, status: EnergyDeviceStatus) -> "EnergyStatusResponse":
+    def from_domain(cls, status: EnergyDeviceStatus) -> EnergyStatusResponse:
         return cls(
             device_id=status.device_id,
             mode=status.mode,

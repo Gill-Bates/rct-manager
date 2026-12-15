@@ -44,4 +44,4 @@ class ServiceCounters:
     export_success: int = 0
     export_failures: int = 0
     export_last_success_unix: float | None = None
-    events: "EventStats | None" = None  # set only while EVENT_EXPORT_ENABLED
+    events: EventStats | None = None  # set only while EVENT_EXPORT_ENABLED

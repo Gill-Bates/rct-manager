@@ -322,7 +322,7 @@ OPERATOR_FIELDS = frozenset(
 )
 
 
-def listener_signature(settings: "Settings") -> tuple[object, ...]:
+def listener_signature(settings: Settings) -> tuple[object, ...]:
     """What the process binds to; a change needs the listener restart. Inbound keys count only in inbound mode."""
     inbound = (
         (

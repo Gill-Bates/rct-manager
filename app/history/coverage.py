@@ -68,7 +68,7 @@ class Interval:
         if self.end <= self.start:
             raise ValueError("an interval must end after it starts")
 
-    def joins(self, other: "Interval") -> bool:
+    def joins(self, other: Interval) -> bool:
         return (
             self.end == other.start
             and self.state is other.state

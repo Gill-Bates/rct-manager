@@ -165,7 +165,7 @@ class DispatchController:
         if the awaiting caller is cancelled the task is still awaited to completion before the
         ``CancelledError`` propagates, so the record never stays in APPLYING/RESTORING with the
         hardware left partially externally controlled. The ``except Exception`` restore paths do not
-        catch ``CancelledError`` under Python 3.13, which is why the shield is needed here and not
+        catch ``CancelledError`` (a ``BaseException``), which is why the shield is needed here and not
         only in ``run()``. The caller holds the per-device lock across this call; the task does not
         re-acquire it.
         """

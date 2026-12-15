@@ -88,7 +88,7 @@ NON_BLANK_FIELDS = frozenset({"note"})
 
 
 def missing_verified_evidence(
-    name: CapabilityName, record: "CapabilityRecord"
+    name: CapabilityName, record: CapabilityRecord
 ) -> list[str]:
     missing = []
     for field_name in REQUIRED_FOR_VERIFIED[name]:
@@ -229,7 +229,7 @@ class CapabilityRecord:
     }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "CapabilityRecord":
+    def from_dict(cls, data: dict) -> CapabilityRecord:
         verified_at = data.get("verified_at")
         name = CapabilityName(data["name"])
         status = CapabilityStatus(data["status"])
