@@ -3,6 +3,7 @@
 # tests/test_history_sync.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Native history synchronization: logger catalog, discovery and the coverage ledger."""
 
 import asyncio

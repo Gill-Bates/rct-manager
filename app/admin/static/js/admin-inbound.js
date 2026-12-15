@@ -2,6 +2,7 @@
 // app/admin/static/js/admin-inbound.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 //
+
 'use strict';
   const INBOUND_INTERVAL_MS = 10000;
   const INBOUND_TIMEOUT_MS = 8000;

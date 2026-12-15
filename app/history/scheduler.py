@@ -3,6 +3,7 @@
 # app/history/scheduler.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Decides when the history sync runs; it never opens a connection itself."""
 
 import asyncio

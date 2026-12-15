@@ -3,6 +3,7 @@
 # app/history/planner.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Coverage classification of a logger series and the plan of what to fetch; only MISSING acts."""
 
 from collections.abc import Iterable, Sequence

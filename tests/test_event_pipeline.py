@@ -3,6 +3,7 @@
 # tests/test_event_pipeline.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Event export pipeline: sink, bounded queue, spool and batch exporter (Requirements 11 and 12)."""
 
 import asyncio

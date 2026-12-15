@@ -3,6 +3,7 @@
 # app/history/coverage.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Coverage states of logger intervals, their transition guards and the ledger interval store."""
 
 from datetime import UTC, datetime

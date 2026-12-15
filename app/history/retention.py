@@ -3,6 +3,7 @@
 # app/history/retention.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Effective retention of the history dataset, read from the database, as two candidate horizons."""
 
 import hashlib

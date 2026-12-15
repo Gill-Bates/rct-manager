@@ -3,6 +3,7 @@
 # app/history/fingerprint.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Identity of the history database target and its marker; read-only except the marker write."""
 
 import json

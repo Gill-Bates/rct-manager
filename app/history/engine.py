@@ -3,6 +3,7 @@
 # app/history/engine.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """History sync engine: discovery, plan, fetch, normalize, write, verify, ledger update."""
 
 import asyncio

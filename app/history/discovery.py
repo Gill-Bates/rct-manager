@@ -3,6 +3,7 @@
 # app/history/discovery.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Per-series discovery of the native logger history, resumable through the ledger.
 
 Discovery starts at "now" and pages backward by the oldest timestamp of the previous page. It has

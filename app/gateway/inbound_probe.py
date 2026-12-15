@@ -3,6 +3,7 @@
 # app/gateway/inbound_probe.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Operator-triggered diagnostic probe: one request on the current inbound session."""
 import asyncio
 import logging

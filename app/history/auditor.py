@@ -3,6 +3,7 @@
 # app/history/auditor.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Compares the ledger with the TSDB; it never talks to the inverter, so it has no gateway reference."""
 
 import logging

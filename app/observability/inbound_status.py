@@ -3,6 +3,7 @@
 # app/observability/inbound_status.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Read-only projection of the inbound gateway state for the admin API and the metrics exporter."""
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass

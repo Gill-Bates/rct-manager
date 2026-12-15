@@ -3,6 +3,7 @@
 # app/history/writer.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Idempotent writer of native logger records into the history dataset."""
 
 from collections.abc import Callable, Sequence

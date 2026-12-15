@@ -3,6 +3,7 @@
 # app/history/consistency.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Read-only plausibility checks of day, month and year totals; findings only, never a correction."""
 
 import calendar

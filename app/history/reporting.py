@@ -3,6 +3,7 @@
 # app/history/reporting.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Read-only history reporting: per series coverage, findings, retention extension scope and metrics."""
 
 import json

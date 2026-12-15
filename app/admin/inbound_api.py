@@ -3,6 +3,7 @@
 # app/admin/inbound_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Admin API of the inbound gateway: status, hardware gates, diagnostic probe and capture download.
 
 Not part of the public REST contract. Reads accept the admin session or a read PAT; the gate

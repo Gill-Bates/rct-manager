@@ -3,6 +3,7 @@
 # app/history/verifier.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Existence checks of record keys in the history dataset; the TSDB, not the ledger, is the truth."""
 
 import json

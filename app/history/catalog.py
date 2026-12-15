@@ -3,6 +3,7 @@
 # app/history/catalog.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Logger series of the object catalog: every ``t_timeseries`` entry, grouped by family."""
 
 import hashlib

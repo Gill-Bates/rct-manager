@@ -3,6 +3,7 @@
 # app/transport/capture.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
+
 """Bounded diagnostic capture of inbound sessions (handshake bytes, frames, non-frame runs)."""
 import logging
 from collections import OrderedDict
