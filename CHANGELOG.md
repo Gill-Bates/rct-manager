@@ -8,7 +8,7 @@
 - `Security` The published image is rescanned weekly for known vulnerabilities, and the release and CI gates now lint the container entrypoint and build scripts with ShellCheck.
 - `Fix` The charging plan header no longer shows a separate preview note; the Dry-Run state stays visible in the card title.
 - `Fix` Updated the Markdown renderer dependency to 3.11.3.
-- `Change` The private protocol package `gillbates-rct-protocol` is pinned by git tag and locked in `uv.lock`; CI, the Docker build and local setup install it with uv and need read access to the private `Gill-Bates/python-libraries` repository (`RELEASE_TOKEN`, BuildKit secret `python_libraries_token`).
+- `Change` The private packages `gillbates-rct-protocol` and `gillbates-rct-history` are pinned by git tag and locked in `uv.lock`; CI, the Docker build and local setup install it with uv and need read access to the private `Gill-Bates/python-libraries` repository (`RELEASE_TOKEN`, BuildKit secret `python_libraries_token`).
 - `Change` RCT Manager now requires Python 3.14; the Docker image is based on `python:3.14-slim`.
 
 

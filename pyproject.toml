@@ -14,6 +14,7 @@ dependencies = [
     "argon2-cffi>=25.1",
     "cryptography>=50.0.2",
     "fastapi>=0.139",
+    "gillbates-rct-history @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-history-v0.1.0#subdirectory=packages/rct-history",
     "gillbates-rct-protocol @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-protocol-v0.1.0#subdirectory=packages/rct-protocol",
     "jinja2>=3.1.6",
     "markdown==3.11.4",

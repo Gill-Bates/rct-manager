@@ -8,7 +8,7 @@
 
 ## Install
 
-The protocol package `gillbates-rct-protocol` is fetched from the private repository
+The packages `gillbates-rct-protocol` and `gillbates-rct-history` are fetched from the private repository
 `Gill-Bates/python-libraries`, so installing needs `git` with read access to it (for example
 `gh auth setup-git`) and [uv](https://docs.astral.sh/uv/):
 

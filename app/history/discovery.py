@@ -13,26 +13,27 @@ persisted after every page lets the next run continue where the last one stopped
 import json
 import logging
 import sqlite3
-import statistics
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 
-from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+from gillbates_rct_history import (
+    UNSET_CLOCK_CUTOFF,
+    LoggerPoint,
+    LoggerQueryError,
+    LoggerRejectedError,
+    LoggerSeries,
+    measure_step,
+)
 
-from app.errors import DeviceTimeout, ProtocolError
-from app.history.catalog import LoggerSeries
 from app.history.ledger import LedgerDb
 
 log = logging.getLogger(__name__)
 
 # One answer per query: the logger points preceding ``before``.
-Fetch = Callable[[datetime], Awaitable[Sequence[TimeSeriesPoint]]]
+Fetch = Callable[[datetime], Awaitable[Sequence[LoggerPoint]]]
 
 PAGE_BUDGET = 8
-# Epoch-zero stamps of an unset device clock: the first year after 1970 is not a record.
-UNSET_CLOCK_CUTOFF = datetime(1971, 1, 1, tzinfo=UTC)
 EDGE_INTERVAL = timedelta(days=1)
 EARLIEST_INTERVAL = timedelta(days=7)
 BACKOFF_BASE = timedelta(minutes=1)
@@ -195,12 +196,6 @@ def _backoff(failures: int) -> timedelta:
     return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** max(0, failures - 1))
 
 
-def _resolution(stamps: list[datetime]) -> float | None:
-    unique = sorted(set(stamps))
-    gaps = [(b - a).total_seconds() for a, b in pairwise(unique)]
-    return statistics.median(gaps) if gaps else None
-
-
 class SeriesDiscovery:
     """Runs the resumable backward discovery of one logger series."""
 
@@ -264,7 +259,7 @@ class SeriesDiscovery:
         """Daily look at the newest end; a latest timestamp that moved back is a logger reset."""
         try:
             points = await fetch(now)
-        except (DeviceTimeout, ProtocolError) as exc:
+        except LoggerQueryError as exc:
             return self._failed(state, exc, now), 1
         newest = max(
             (p.timestamp for p in points if UNSET_CLOCK_CUTOFF <= p.timestamp < now),
@@ -296,7 +291,7 @@ class SeriesDiscovery:
         if state.earliest is None and state.walk_earliest is None:
             status = (
                 "unsupported"
-                if isinstance(exc, ProtocolError) and failures >= UNSUPPORTED_AFTER
+                if isinstance(exc, LoggerRejectedError) and failures >= UNSUPPORTED_AFTER
                 else "unresponsive"
             )
         log.warning(
@@ -322,7 +317,7 @@ class SeriesDiscovery:
             before = state.cursor_before or now
             try:
                 points = await fetch(before)
-            except (DeviceTimeout, ProtocolError) as exc:
+            except LoggerQueryError as exc:
                 return self._failed(state, exc, now)
             pages += 1
             valid = [p for p in points if p.timestamp >= UNSET_CLOCK_CUTOFF]
@@ -344,7 +339,7 @@ class SeriesDiscovery:
     def _advance(self, state: SeriesState, older: list[datetime]) -> SeriesState:
         low, high = min(older), max(older)
         first_page = state.cursor_before is None
-        resolution = _resolution(older) if first_page else None
+        resolution = measure_step(older) if first_page else None
         update: dict[str, object] = {"cursor_before": low, "status": "available"}
         if resolution is not None:
             update["resolution_seconds"] = resolution

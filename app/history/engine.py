@@ -15,37 +15,41 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+from gillbates_rct_history import (
+    UNSET_CLOCK_CUTOFF,
+    Grid,
+    Interval,
+    LoggerPoint,
+    LoggerQueryError,
+    LoggerSeries,
+    LoggerTransport,
+    NativeRecord,
+    PageInput,
+    PageResult,
+    merge,
+    normalize_page,
+    settle_margin,
+)
 
-from app.errors import DeviceApiError, DeviceTimeout, ProtocolError
+from app.errors import DeviceApiError
 from app.export.pusher import PushError
 from app.history.auditor import AuditCounters, CoverageAuditor
-from app.history.catalog import HistoryCatalog, LoggerSeries
+from app.history.catalog import HistoryCatalog
 from app.history.consistency import ConsistencyChecker
 from app.history.coverage import (
     REASON_COLLISION,
     CoverageState,
-    Interval,
     IntervalStore,
     can_transition,
-    merge,
 )
 from app.history.discovery import (
     PAGE_BUDGET,
-    UNSET_CLOCK_CUTOFF,
     SeriesDiscovery,
     SeriesState,
     SeriesStore,
 )
 from app.history.ledger import LedgerDb
-from app.history.normalize import (
-    ConflictStore,
-    NativeRecord,
-    PageInput,
-    PageResult,
-    normalize_page,
-    settle_margin,
-)
+from app.history.normalize import ConflictStore
 from app.history.planner import (
     REASON_EXTENSION_PENDING,
     GapPlanner,
@@ -96,13 +100,11 @@ class DeviceBusy(Exception):
 
 
 class HistorySource(Protocol):
-    """The device side of a sync run; in the application this is the RctGateway."""
+    """The device side of a sync run; the application implements the logger transport of the package."""
 
     async def history_identity(self, device_id: str) -> str: ...
 
-    async def query_history_series(
-        self, device_id: str, name: str, before: datetime
-    ) -> Sequence[TimeSeriesPoint]: ...
+    def logger_transport(self, device_id: str) -> LoggerTransport: ...
 
     def history_idle(self, device_id: str) -> bool: ...
 
@@ -117,20 +119,8 @@ class RunReport:
     series: int = 0
 
 
-@dataclass(slots=True)
-class _Grid:
-    anchor: datetime
-    step: timedelta
-
-    def index(self, moment: datetime) -> int:
-        return (moment - self.anchor) // self.step
-
-    def start(self, index: int) -> datetime:
-        return self.anchor + index * self.step
-
-    def cell(self, index: int, state: S, reason: str | None, version: str) -> Interval:
-        start = self.start(index)
-        return Interval(start, start + self.step, state, reason, version)
+def _cell(grid: Grid, index: int, state: S, reason: str | None, version: str) -> Interval:
+    return Interval(grid.start(index), grid.end(index), state, reason, version)
 
 
 @dataclass(slots=True)
@@ -139,7 +129,7 @@ class _Run:
     identity: str
     series: LoggerSeries
     state: SeriesState
-    grid: _Grid
+    grid: Grid
     policy: RetentionPolicy
     zone: ZoneInfo
     now: datetime
@@ -207,7 +197,7 @@ def _terminal(item: Interval, version: str) -> bool:
     return (
         item.state is S.EXPIRED
         and item.reason != REASON_EXTENSION_PENDING
-        and item.policy_version == version
+        and item.tag == version
     )
 
 
@@ -356,7 +346,7 @@ class HistorySyncEngine:
                 state = await self._discovery.run(
                     identity,
                     series,
-                    self._fetcher(device_id, series.name),
+                    self._fetcher(device_id, series),
                     now=now,
                     catalog_hash=catalog_hash,
                 )
@@ -368,7 +358,7 @@ class HistorySyncEngine:
                     identity,
                     series,
                     state,
-                    _Grid(state.earliest, timedelta(seconds=max(1.0, state.resolution_seconds))),
+                    Grid.measured(state.earliest, state.resolution_seconds),
                     policy,
                     zone,
                     now,
@@ -381,7 +371,7 @@ class HistorySyncEngine:
                 written += run.written
         except DeviceBusy:
             status = STATUS_BUSY
-        except (DeviceTimeout, ProtocolError) as exc:
+        except LoggerQueryError as exc:
             log.warning("History sync of %s deferred: %s", device_id, exc)
             status = STATUS_UNREACHABLE
         except DeviceApiError as exc:
@@ -410,14 +400,16 @@ class HistorySyncEngine:
         except (PushError, OSError, ValueError, KeyError) as exc:
             log.warning("History consistency check skipped: %s", exc)
 
-    def _fetcher(self, device_id: str, name: str) -> Callable[[datetime], Awaitable[Sequence[TimeSeriesPoint]]]:
-        async def fetch(before: datetime) -> Sequence[TimeSeriesPoint]:
+    def _fetcher(self, device_id: str, series: LoggerSeries) -> Callable[[datetime], Awaitable[Sequence[LoggerPoint]]]:
+        transport = self._source.logger_transport(device_id)
+
+        async def fetch(before: datetime) -> Sequence[LoggerPoint]:
             if not self._source.history_idle(device_id):
                 raise DeviceBusy
             if self._sent_in_run:
                 await self._sleep(self._pause)
             self._sent_in_run += 1
-            return await self._source.query_history_series(device_id, name, before)
+            return await transport.query_logger(series, before)
 
         return fetch
 
@@ -504,7 +496,7 @@ class HistorySyncEngine:
         """Page backwards over ``[start, end)``; False when the TSDB stopped the run."""
         before = end
         while run.pages < self._budget:
-            fetch = self._fetcher(run.device_id, run.series.name)
+            fetch = self._fetcher(run.device_id, run.series)
             points = [p for p in await fetch(before) if p.timestamp < before]
             run.pages += 1
             valid = [p for p in points if p.timestamp >= UNSET_CLOCK_CUTOFF]
@@ -546,12 +538,12 @@ class HistorySyncEngine:
         items: list[Interval] = []
         for index in self._missing_cells(run, start, end):
             if index in collision_cells:
-                items.append(run.grid.cell(index, S.UNKNOWN, REASON_COLLISION, version))
+                items.append(_cell(run.grid, index, S.UNKNOWN, REASON_COLLISION, version))
             elif index in record_cells:
-                items.append(run.grid.cell(index, S.PENDING, None, version))
+                items.append(_cell(run.grid, index, S.PENDING, None, version))
                 pending.append(index)
             else:
-                items.append(run.grid.cell(index, S.UNRECOVERABLE, REASON_ABSENT_AT_SOURCE, version))
+                items.append(_cell(run.grid, index, S.UNRECOVERABLE, REASON_ABSENT_AT_SOURCE, version))
         self._apply(run, merge(items))
         return pending
 
@@ -590,7 +582,7 @@ class HistorySyncEngine:
             except (PushError, OSError, ValueError) as exc:
                 log.warning("History write of %s failed: %s", run.series.name, exc)
                 self._writes[(run.device_id, "error")] += len(plan_write)
-                self._apply(run, [grid.cell(i, S.MISSING, None, version) for i in pending])
+                self._apply(run, [_cell(grid, i, S.MISSING, None, version) for i in pending])
                 return False
             run.written += len(plan_write)
             span = Interval(
@@ -607,7 +599,7 @@ class HistorySyncEngine:
             outcome = "ok" if state is S.PRESENT_NATIVE else "unverified"
             self._writes[(run.device_id, outcome)] += len(plan_write)
         if pending:
-            self._apply(run, merge([grid.cell(i, state, reason, version) for i in pending]))
+            self._apply(run, merge([_cell(grid, i, state, reason, version) for i in pending]))
         if state is not S.PRESENT_NATIVE:
             return False
         self._open.add([r for r in plan_write if not r.final], run.now)

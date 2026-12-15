@@ -3,8 +3,8 @@ revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
 ]
 
@@ -406,6 +406,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/d9/29/d40217cbe2f6b1359
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f7/ec/67fbef5d497f86283db54c22eec6f6140243aae73265799baaaa19cd17fb/ghp_import-2.1.0-py3-none-any.whl", hash = "sha256:8337dd7b50877f163d4c0289bc1f1c7f127550241988d568c1db512c4324a619", size = 11034, upload-time = "2022-05-02T15:47:14.552Z" },
 ]
+
+[[package]]
+name = "gillbates-rct-history"
+version = "0.1.0"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.0#a63f3ff6bda3c9d4fcd9a9d0e9eb15df8be67873" }
 
 [[package]]
 name = "gillbates-rct-protocol"
@@ -1151,6 +1156,7 @@ dependencies = [
     { name = "argon2-cffi" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "gillbates-rct-history" },
     { name = "gillbates-rct-protocol" },
     { name = "jinja2" },
     { name = "markdown" },
@@ -1182,6 +1188,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.139" },
+    { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.1.0" },
     { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.1.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.156" },

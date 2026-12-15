@@ -15,6 +15,25 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from gillbates_rct_history import (
+    UNSET_CLOCK_CUTOFF,
+    Conflict,
+    Interpretation,
+    Interval,
+    LoggerFamily,
+    LoggerRejectedError,
+    LoggerSeries,
+    LoggerTimeoutError,
+    NativeRecord,
+    PageInput,
+    ValueKind,
+    family_of,
+    local_state,
+    merge,
+    normalize_page,
+    splice,
+    value_kind_of,
+)
 from gillbates_rct_protocol.catalog import shipped_registry_path
 from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from gillbates_rct_protocol.timeseries import TimeSeriesPoint
@@ -23,23 +42,18 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.config import Settings
-from app.errors import DeviceTimeout, ProtocolError
 from app.history.auditor import AUDIT_WINDOW, AuditReason, CoverageAuditor
-from app.history.catalog import HistoryCatalog, LoggerFamily, LoggerSeries, family_of
+from app.history.catalog import HistoryCatalog
 from app.history.consistency import ConsistencyChecker
 from app.history.coverage import (
     CoverageState,
-    Interval,
     IntervalStore,
     can_transition,
-    merge,
-    splice,
 )
 from app.history.discovery import (
     BACKOFF_BASE,
     EARLIEST_INTERVAL,
     PAGE_BUDGET,
-    UNSET_CLOCK_CUTOFF,
     SeriesDiscovery,
     SeriesState,
     SeriesStore,
@@ -55,18 +69,10 @@ from app.history.fingerprint import Marker, TargetFingerprint, marker_line
 from app.history.ledger import LedgerDb
 from app.history.normalize import (
     SOURCE,
-    Conflict,
     ConflictStore,
     Existing,
-    Interpretation,
-    NativeRecord,
-    PageInput,
-    ValueKind,
     WriteDecision,
     decide_write,
-    local_state,
-    normalize_page,
-    value_kind_of,
 )
 from app.history.planner import (
     GapPlanner,
@@ -277,7 +283,7 @@ def test_a_timeout_defers_the_series_with_backoff_and_resumes(tmp_path) -> None:
     async def flaky(before: datetime):
         nonlocal calls
         calls += 1
-        raise DeviceTimeout()
+        raise LoggerTimeoutError("device_timeout")
 
     state = _discover(store, flaky)
     assert (state.status, state.failures, calls) == ("unresponsive", 1, 1)
@@ -293,7 +299,7 @@ def test_repeated_protocol_errors_mark_the_series_unsupported(tmp_path) -> None:
     store = _store(str(tmp_path))
 
     async def broken(before: datetime):
-        raise ProtocolError("bad_reply")
+        raise LoggerRejectedError("bad_reply")
 
     now = NOW
     state = None
@@ -1322,7 +1328,10 @@ class FakeSource:
     async def history_identity(self, device_id):
         return self.identity
 
-    async def query_history_series(self, device_id, name, before):
+    def logger_transport(self, device_id):
+        return self
+
+    async def query_logger(self, series, before):
         return await self.logger(before)
 
     def history_idle(self, device_id):
@@ -1774,7 +1783,7 @@ def _fill(presence, *, day_value=10.0, month_value=300.0, final=True, skip_day=N
 
 @pytest.fixture
 def energy_totals(monkeypatch):
-    from app.history import normalize
+    from gillbates_rct_history import normalize
 
     monkeypatch.setitem(normalize._VALUE_KINDS, CONS_DAY[0], ValueKind.ENERGY_PERIOD_TOTAL)
     monkeypatch.setitem(normalize._VALUE_KINDS, CONS_MONTH[0], ValueKind.ENERGY_PERIOD_TOTAL)
@@ -1839,7 +1848,7 @@ def test_the_consistency_check_never_changes_a_record(days, month, final) -> Non
     }
     presence.data[CONS_MONTH[1]] = {(APRIL, 0): Existing(month, True)}
     before = {k: dict(v) for k, v in presence.data.items()}
-    from app.history import normalize
+    from gillbates_rct_history import normalize
 
     kinds = {CONS_DAY[0]: ValueKind.ENERGY_PERIOD_TOTAL, CONS_MONTH[0]: ValueKind.ENERGY_PERIOD_TOTAL}
     with tempfile.TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:

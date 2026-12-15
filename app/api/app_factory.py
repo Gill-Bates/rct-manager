@@ -1038,6 +1038,7 @@ def _history_scheduler(
     """History sync wiring: engine, read-only TSDB readers and the scheduler; None while disabled."""
     from app.export import pusher
     from app.export.questdb_admin import history_marker_table_name
+    from app.gateway.rct_history import RctHistorySource
     from app.history.auditor import CoverageAuditor
     from app.history.catalog import HistoryCatalog
     from app.history.consistency import ConsistencyChecker
@@ -1090,7 +1091,7 @@ def _history_scheduler(
     ledger = LedgerDb(settings.history_ledger_db_path)
     ledger.migrate()
     engine = HistorySyncEngine(
-        source=gateway,
+        source=RctHistorySource(gateway),
         ledger=ledger,
         catalog=HistoryCatalog(runtime.catalog.entries()),
         retention=RetentionAdapter(source),

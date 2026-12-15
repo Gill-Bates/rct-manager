@@ -11,12 +11,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from gillbates_rct_history import Interval, NativeRecord
+
 from app.export.pusher import PushError
 from app.export.questdb_admin import Execute, history_presence_sql
-from app.history.coverage import REASON_TSDB_UNREACHABLE, CoverageState, Interval
+from app.history.coverage import REASON_TSDB_UNREACHABLE, CoverageState
 from app.history.normalize import (
     Existing,
-    NativeRecord,
     WriteDecision,
     decide_write,
 )

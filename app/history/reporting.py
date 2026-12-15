@@ -12,10 +12,11 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from gillbates_rct_history import Interval, LoggerFamily
+
 from app.history.auditor import AuditReason
-from app.history.catalog import LoggerFamily
 from app.history.consistency import FINDING_KIND as CONSISTENCY_KIND
-from app.history.coverage import CoverageState, Interval, IntervalStore
+from app.history.coverage import CoverageState, IntervalStore
 from app.history.discovery import STATUSES, SeriesState, SeriesStore
 from app.history.gates import GateId, GateState, GateStore
 from app.history.ledger import LedgerDb

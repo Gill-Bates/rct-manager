@@ -8,6 +8,8 @@
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
+from gillbates_rct_history import NativeRecord
+
 from app.config import DbType, Settings
 from app.export import pusher
 from app.export.lineprotocol import batches, escape_key, escape_measurement
@@ -21,7 +23,7 @@ from app.export.questdb_admin import (
     history_marker_table_name,
     history_table_name,
 )
-from app.history.normalize import SOURCE, NativeRecord
+from app.history.normalize import SOURCE
 
 Sender = Callable[[Target, str], None]
 

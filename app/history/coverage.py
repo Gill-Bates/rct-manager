@@ -5,9 +5,10 @@
 #
 """Coverage states of logger intervals, their transition guards and the ledger interval store."""
 
-from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+
+from gillbates_rct_history import Interval, splice
 
 from app.history.ledger import LedgerDb
 
@@ -54,58 +55,6 @@ def can_transition(
     return not (old is S.EXPIRED and new is S.MISSING and not extension_approved)
 
 
-@dataclass(frozen=True, slots=True)
-class Interval:
-    """A run ``[start, end)`` of one state; a series partition has exactly one state per instant."""
-
-    start: datetime
-    end: datetime
-    state: CoverageState
-    reason: str | None = None
-    policy_version: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.end <= self.start:
-            raise ValueError("an interval must end after it starts")
-
-    def joins(self, other: Interval) -> bool:
-        return (
-            self.end == other.start
-            and self.state is other.state
-            and self.reason == other.reason
-            and self.policy_version == other.policy_version
-        )
-
-
-def merge(intervals: list[Interval]) -> list[Interval]:
-    """Sorted runs with touching intervals of identical state, reason and policy joined."""
-    merged: list[Interval] = []
-    for interval in sorted(intervals, key=lambda item: item.start):
-        if merged and merged[-1].end > interval.start:
-            raise ValueError("intervals of one series must not overlap")
-        if merged and merged[-1].joins(interval):
-            merged[-1] = replace(merged[-1], end=interval.end)
-        else:
-            merged.append(interval)
-    return merged
-
-
-def splice(
-    existing: list[Interval], start: datetime, end: datetime, new: list[Interval]
-) -> list[Interval]:
-    """``existing`` with the span ``[start, end)`` replaced by ``new``; outside parts stay intact."""
-    kept: list[Interval] = []
-    for item in existing:
-        if item.end <= start or item.start >= end:
-            kept.append(item)
-            continue
-        if item.start < start:
-            kept.append(replace(item, end=start))
-        if item.end > end:
-            kept.append(replace(item, start=end))
-    return merge(kept + new)
-
-
 def _text(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
@@ -129,9 +78,9 @@ class IntervalStore:
                 datetime.fromisoformat(end),
                 CoverageState(state),
                 reason,
-                policy,
+                tag,
             )
-            for start, end, state, reason, policy in rows
+            for start, end, state, reason, tag in rows
         ]
 
     def replace_span(
@@ -177,7 +126,7 @@ class IntervalStore:
                         _text(item.end),
                         item.state.value,
                         item.reason,
-                        item.policy_version,
+                        item.tag,
                         _text(now),
                     )
                     for item in result

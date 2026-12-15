@@ -9,16 +9,15 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from gillbates_rct_history import Interval, NativeRecord, merge
+
 from app.history.coverage import (
     REASON_POLICY_EXTENDED,
     REASON_RETENTION_UNCERTAIN,
     REASON_TSDB_UNREACHABLE,
     REASON_TTL_UNREADABLE,
     CoverageState,
-    Interval,
-    merge,
 )
-from app.history.normalize import NativeRecord
 from app.history.retention import RetentionPolicy
 
 REASON_OPEN_PERIOD = "open_period"

@@ -105,7 +105,7 @@ the image labels (the SHA is the build hash `(abc1234)` in the admin footer and 
 `dev` outside an image) and pushes the `:dev` tag to `giiibates/rct-manager` on Docker Hub by
 default (needs `docker login`; set `IMAGE=` to push elsewhere).
 
-The image installs `uv.lock`, including the private package `gillbates-rct-protocol` from
+The image installs `uv.lock`, including the private packages `gillbates-rct-protocol` and `gillbates-rct-history` from
 `Gill-Bates/python-libraries`. Every build, `docker/build.sh` included, needs a token with read
 access to that repository as the BuildKit secret `python_libraries_token`:
 

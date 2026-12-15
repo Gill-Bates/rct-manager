@@ -1,7 +1,7 @@
 # Development Setup
 
-The protocol package `gillbates-rct-protocol` comes from the private repository
-`Gill-Bates/python-libraries` and is pinned by git tag in `pyproject.toml`; `uv.lock` pins the rest.
+The packages `gillbates-rct-protocol` and `gillbates-rct-history` come from the private repository
+`Gill-Bates/python-libraries` and are pinned by git tag in `pyproject.toml`; `uv.lock` pins the rest.
 Installing needs `git`, [uv](https://docs.astral.sh/uv/) and a token with read access to that
 repository (`RELEASE_TOKEN` in CI, BuildKit secret `python_libraries_token` in `docker build`).
 Locally, store git credentials once, for example with `gh auth setup-git`.

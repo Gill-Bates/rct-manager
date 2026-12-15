@@ -7,37 +7,10 @@
 
 import hashlib
 from collections.abc import Iterable
-from dataclasses import dataclass
-from enum import StrEnum
 
+from gillbates_rct_history import LoggerSeries, family_of
 from gillbates_rct_protocol.catalog.registry import RegistryEntry
 from gillbates_rct_protocol.types import DataType
-
-
-class LoggerFamily(StrEnum):
-    MINUTES = "minutes"
-    DAY = "day"
-    MONTH = "month"
-    YEAR = "year"
-    OTHER = "other"
-
-
-@dataclass(frozen=True, slots=True)
-class LoggerSeries:
-    name: str
-    object_id: int
-    family: LoggerFamily
-
-
-def family_of(name: str) -> LoggerFamily:
-    """Family from the name prefix ``logger_<family>_``; unknown prefixes are ``other``."""
-    parts = name.split("_", 2)
-    if len(parts) == 3 and parts[0] == "logger":
-        try:
-            return LoggerFamily(parts[1])
-        except ValueError:
-            pass
-    return LoggerFamily.OTHER
 
 
 class HistoryCatalog:
