@@ -24,7 +24,7 @@ ENV UV_LINK_MODE=copy \
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=secret,id=python_libraries_token,required=true \
     apt-get update \
-    apt-get upgrade -y \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends git ca-certificates build-essential \
     && pip install --no-cache-dir "uv==${UV_VERSION}" \
     && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
