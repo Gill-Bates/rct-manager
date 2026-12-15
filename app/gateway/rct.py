@@ -14,7 +14,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.catalog.registry import RegistryCatalog, RegistryEntry
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog, RegistryEntry
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.slave_data import SlaveData, decode_slave_data
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint, decode_timeseries
+from gillbates_rct_protocol.types import Command, DataType, FrameKind
+from gillbates_rct_protocol.values import ScalarValue, decode_string, decode_value, encode_value
+
 from app.clock import Clock
 from app.config import (
     SYSTEM_READBACK_TIMEOUT_SECONDS,
@@ -58,11 +64,6 @@ from app.gateway.cache import CacheEntry, CacheFreshness, Origin, ValueStore, ag
 from app.gateway.sample_sink import MetricSampleSink
 from app.gateway.vendor import SlaveDiscovery, TransportInfo
 from app.observability.stats import Histogram
-from app.protocol.frames import Frame
-from app.protocol.slave_data import SlaveData, decode_slave_data
-from app.protocol.timeseries import TimeSeriesPoint, decode_timeseries
-from app.protocol.types import Command, DataType, FrameKind
-from app.protocol.values import ScalarValue, decode_string, decode_value, encode_value
 from app.scheduling.budget import BudgetHandle
 from app.scheduling.heartbeat import Heartbeat, LivenessSource
 from app.scheduling.periodic import (

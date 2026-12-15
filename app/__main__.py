@@ -15,9 +15,10 @@ import stat
 import sys
 from pathlib import Path
 
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
 from app.api.restart import container_ip as _container_ip
 from app.api.restart import in_container as _in_container
-from app.catalog.registry import RegistryCatalog
 from app.config import _MAX_ENV_FILE_BYTES, Settings, load_settings, parse_env_text
 from app.errors import ConfigError
 from app.observability.logging_setup import setup_logging

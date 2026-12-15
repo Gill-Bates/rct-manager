@@ -10,13 +10,13 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.config import DeviceKey, EndpointKey
 from app.errors import DeviceApiError
-from app.protocol.frames import Frame
-from app.protocol.types import Command
 from app.scheduling.periodic import PeriodicManager
 from app.scheduling.serializer import AccessSerializer
 from app.scheduling.shutdown import ShutdownCoordinator, ShutdownPhase

@@ -11,9 +11,10 @@ from pathlib import Path
 
 import httpx
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog, RegistryEntry
 
 from app.api.app_factory import create_app
-from app.catalog.registry import RegistryCatalog, RegistryEntry
 from app.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +68,7 @@ def test_help_text_is_optional_so_an_existing_catalog_keeps_validating():
 
 
 def test_shipped_catalog_explains_only_writable_parameters_it_can_substantiate():
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     explained = [e for e in catalog.entries() if e.help_text]
     assert explained, "the shipped catalog should explain at least the documented writable parameters"
     for entry in explained:

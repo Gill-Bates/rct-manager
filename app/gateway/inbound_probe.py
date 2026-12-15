@@ -10,15 +10,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from app.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.timeseries import decode_timeseries
+from gillbates_rct_protocol.types import Command, DataType
+from gillbates_rct_protocol.values import encode_value
+
 from app.clock import Clock
 from app.errors import DeviceApiError, DeviceTimeout, InboundSendRefused, UnknownDevice
 from app.gateway.rct import RctGateway
 from app.history.gates import GateId, GateStore, ProbeOutcome, ProbeRecord
-from app.protocol.frames import encode_frame
-from app.protocol.timeseries import decode_timeseries
-from app.protocol.types import Command, DataType
-from app.protocol.values import encode_value
 from app.transport.capture import CaptureRecorder
 from app.transport.send_policy import INVERTER_SERIAL_OBJECT_ID, FrameClass
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame

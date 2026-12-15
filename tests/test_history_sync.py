@@ -15,10 +15,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+from gillbates_rct_protocol.types import DataType
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
 from app.config import Settings
 from app.errors import DeviceTimeout, ProtocolError
 from app.history.auditor import AUDIT_WINDOW, AuditReason, CoverageAuditor
@@ -93,10 +96,8 @@ from app.history.verifier import (
     TsdbUnavailable,
 )
 from app.history.writer import HistoryWriter
-from app.protocol.timeseries import TimeSeriesPoint
-from app.protocol.types import DataType
 
-CATALOG_PATH = Path(__file__).resolve().parents[1] / "app" / "catalog" / "objects.json"
+CATALOG_PATH = shipped_registry_path()
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 IDENTITY = "serial-1"
 SERIES = LoggerSeries("logger_minutes_ea_log_ts", 0x1234, LoggerFamily.MINUTES)

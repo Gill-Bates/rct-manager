@@ -612,7 +612,7 @@ async def test_a_busy_transition_rejects_a_parameter_selection_change_before_per
         store = app.state.admin_store
         exposed_before = store.get("exposed_names")
         # A selection that differs from the current one, chosen from the catalog's numeric entries.
-        from app.catalog.base import is_numeric
+        from gillbates_rct_protocol.catalog.base import is_numeric
 
         numeric = [entry.name for entry in app.state.runtime.catalog.entries() if is_numeric(entry.value_type)]
         new_selection = numeric[:1]

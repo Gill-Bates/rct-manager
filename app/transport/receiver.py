@@ -14,8 +14,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from app.protocol.stream import StreamParser
-from app.protocol.types import FrameKind
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import FrameKind
+
 from app.transport.counters import EndpointCounters
 from app.transport.demux import Demultiplexer
 from app.transport.noise import CrcLogRateLimiter, StreamNoiseMonitor

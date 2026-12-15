@@ -11,10 +11,11 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import PLANT_BIT, Command
+
 from app.config import DeviceKey
 from app.errors import DeviceApiError
-from app.protocol.frames import Frame
-from app.protocol.types import PLANT_BIT, Command
 
 if TYPE_CHECKING:
     from app.scheduling.budget import BudgetHandle

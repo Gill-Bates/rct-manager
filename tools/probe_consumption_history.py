@@ -49,22 +49,24 @@ _PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(_PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(_PROJECT_DIR))
 
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.timeseries import MAX_TIMESERIES_POINTS, TimeSeriesPoint
+from gillbates_rct_protocol.types import (
+    WRITE_COMMANDS,
+    Command,
+    DataType,
+    FrameKind,
+)
+
 from app.admin.consumption_backfill import PAUSE_BETWEEN_QUERIES_SECONDS
-from app.catalog.registry import RegistryCatalog
 from app.clock import SystemClock
 from app.config import DeviceEntry, EndpointKey
 from app.errors import DeviceApiError, UnknownMetric
 from app.gateway.cache import MemoryCache
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_history import DAY_LOAD_LOG_METRIC
-from app.protocol.frames import Frame
-from app.protocol.timeseries import MAX_TIMESERIES_POINTS, TimeSeriesPoint
-from app.protocol.types import (
-    WRITE_COMMANDS,
-    Command,
-    DataType,
-    FrameKind,
-)
 from app.scheduling.serializer import AccessSerializer
 from app.security.allowlist import Allowlist
 from app.transport.endpoint import EndpointConfig, TransportEndpoint
@@ -898,9 +900,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"error: {exc}\n")
         return 2
 
-    catalog = RegistryCatalog.from_file(
-        _PROJECT_DIR / "app" / "catalog" / "objects.json"
-    )
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
 
     if args.check:
         return _check(args, catalog)

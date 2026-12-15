@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
+from gillbates_rct_protocol.catalog.base import MetricCatalog
 
 from app.api.models import DeviceReadiness
-from app.catalog.base import MetricCatalog
 from app.clock import Clock
 from app.config import DeviceEntry, Settings
 from app.dispatch.base import BatteryDispatchPort

@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
-from app.protocol.values import ScalarValue
+from gillbates_rct_protocol.values import ScalarValue
 
 log = logging.getLogger(__name__)
 

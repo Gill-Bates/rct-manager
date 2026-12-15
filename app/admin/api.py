@@ -22,11 +22,11 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
+from gillbates_rct_protocol.catalog.base import is_numeric
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.admin.updates import check_for_updates
 from app.api.restart import in_container, probe_listener
-from app.catalog.base import is_numeric
 from app.config import (
     DEVICE_ID_PATTERN,
     DISPLAY_NAME_MAX,

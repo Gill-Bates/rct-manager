@@ -19,14 +19,15 @@ gap is answered on real hardware, per device, not in the catalog.
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
-from app.catalog.registry import RegistryCatalog
 from app.security.allowlist import Allowlist
 
 ROOT = Path(__file__).resolve().parents[1]
 
-OBJECTS_PATH = ROOT / "app/catalog/objects.json"
-ALLOWLIST_PATH = ROOT / "app/catalog/default_write_allowlist.json"
+OBJECTS_PATH = shipped_registry_path()
+ALLOWLIST_PATH = ROOT / "app/security/default_write_allowlist.json"
 
 # name, object_id, data_type -- the pinned register set of the dispatch path.
 DISPATCH_REGISTERS = [

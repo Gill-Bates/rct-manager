@@ -15,6 +15,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, ConfigDict
 
 from app.api.models import ActionResult, WriteResult
@@ -22,7 +23,6 @@ from app.api.problems import ErrorCode, problem_responses
 from app.api.runtime import Runtime, RuntimeDep
 from app.energy.models import EnergyMode
 from app.errors import DeviceApiError
-from app.protocol.values import ScalarValue
 from app.security.dependencies import require_write
 from app.security.tokens import Principal
 

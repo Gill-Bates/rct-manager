@@ -25,6 +25,10 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command
 
 import app.__main__ as entry
 from app.admin.store import AdminStore
@@ -35,11 +39,7 @@ from app.api.server import (
     GracefulServer,
     first_start_banner,
 )
-from app.catalog.registry import RegistryCatalog
 from app.gateway.base import DeviceState
-from app.protocol.frames import encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command
 from tests.api_helpers import (
     REGISTRY_FIXTURE,
     make_settings,
@@ -74,7 +74,7 @@ def _free_http_port() -> socket.socket:
 def _fake_device(
     result: dict, slow_object: int, ready: threading.Event, slow_hit: threading.Event
 ) -> None:
-    from app.protocol.frames import Frame
+    from gillbates_rct_protocol.frames import Frame
 
     async def handle(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter

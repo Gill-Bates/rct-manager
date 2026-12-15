@@ -11,9 +11,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command, FrameKind
+
 from app.config import DeviceKey
-from app.protocol.frames import Frame
-from app.protocol.types import Command, FrameKind
 from app.transport.counters import EndpointCounters
 
 log = logging.getLogger(__name__)

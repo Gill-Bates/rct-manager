@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
 
 from app.admin import store_threads
 from app.admin.battery_commissioning import (
@@ -28,7 +29,6 @@ from app.gateway.rct_history import (
     YEAR_ENERGY_LOG_METRIC,
     RctCommissioningHistory,
 )
-from app.protocol.timeseries import TimeSeriesPoint
 
 NOW = datetime(2026, 10, 16, 12, tzinfo=UTC)
 

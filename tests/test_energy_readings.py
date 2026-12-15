@@ -12,11 +12,11 @@ of an exception that would take the whole status GET down with it.
 """
 
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
-from app.catalog.registry import RegistryCatalog
 from app.dispatch.capabilities import (
     CapabilityName,
     CapabilityRecord,
@@ -28,9 +28,7 @@ from app.gateway.rct import RctGateway
 from app.security.allowlist import Allowlist
 from tests.conftest import ManualClock
 
-CATALOG = RegistryCatalog.from_file(
-    Path(__file__).resolve().parents[1] / "app" / "catalog" / "objects.json"
-)
+CATALOG = RegistryCatalog.from_file(shipped_registry_path())
 TTL = 30.0
 GRACE = 30.0
 

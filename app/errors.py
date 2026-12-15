@@ -6,16 +6,19 @@
 
 """Internal error hierarchy; outward text is derived later from the error code."""
 
+from gillbates_rct_protocol.errors import (
+    ConfigError,
+    DecodeLengthMismatchError,
+    ProtocolError,
+    RctError,
+    UnknownMetricError,
+)
 
-class DeviceApiError(Exception):
-    """Base class. Carries only a machine-readable code, never outward text."""
-
-    code: str = "internal_error"
-
-    def __init__(self, code: str | None = None, **context: object) -> None:
-        self.code = code or type(self).code
-        self.context = context
-        super().__init__(self.code)
+# The package base is the application base, so one `except DeviceApiError` also catches the
+# protocol and catalogue errors raised inside gillbates_rct_protocol.
+DeviceApiError = RctError
+DecodeLengthMismatch = DecodeLengthMismatchError
+UnknownMetric = UnknownMetricError
 
 
 class DeviceUnreachable(DeviceApiError):
@@ -24,19 +27,6 @@ class DeviceUnreachable(DeviceApiError):
 
 class DeviceTimeout(DeviceApiError):
     code = "device_timeout"
-
-
-class ProtocolError(DeviceApiError):
-    code = "protocol_error"
-
-
-class DecodeLengthMismatch(ProtocolError):
-    code = "decode_length_mismatch"
-
-    def __init__(self, expected: int, received: int, **context: object) -> None:
-        super().__init__(expected=expected, received=received, **context)
-        self.expected = expected
-        self.received = received
 
 
 class WriteOutcomeUnknown(DeviceApiError):
@@ -67,16 +57,8 @@ class BudgetExhausted(DeviceApiError):
     code = "budget_exhausted"
 
 
-class ConfigError(DeviceApiError):
-    code = "config_error"
-
-
 class UnknownDevice(DeviceApiError):
     code = "unknown_device"
-
-
-class UnknownMetric(DeviceApiError):
-    code = "unknown_metric"
 
 
 class FreshNotAvailable(DeviceApiError):
@@ -119,3 +101,30 @@ class NotFound(DeviceApiError):
 
 class ReconfigurationBuildError(Exception):
     """The new device graph could not be built; the old graph is still intact and running."""
+
+
+__all__ = [
+    "ActionOutcomeUnknown",
+    "AuthenticationError",
+    "BudgetExhausted",
+    "ConfigError",
+    "DecodeLengthMismatch",
+    "DeviceApiError",
+    "DeviceMaintenance",
+    "DeviceTimeout",
+    "DeviceUnreachable",
+    "FreshNotAvailable",
+    "InboundSendRefused",
+    "InsufficientScope",
+    "NotFound",
+    "ProtocolError",
+    "QueueFullError",
+    "QueueTimeout",
+    "RateLimited",
+    "ReconfigurationBuildError",
+    "UnknownDevice",
+    "UnknownMetric",
+    "WriteDisabled",
+    "WriteOutcomeUnknown",
+    "WriteRejected",
+]

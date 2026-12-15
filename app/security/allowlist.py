@@ -12,12 +12,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Self
 
+from gillbates_rct_protocol.catalog.registry import SECRET_METRIC_NAMES, RegistryCatalog
+from gillbates_rct_protocol.types import NON_WRITABLE_DATA_TYPES, DataType
+from gillbates_rct_protocol.values import ScalarValue, integer_bounds
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.catalog.registry import SECRET_METRIC_NAMES, RegistryCatalog
 from app.errors import ConfigError, UnknownMetric, WriteRejected
-from app.protocol.types import NON_WRITABLE_DATA_TYPES, DataType
-from app.protocol.values import ScalarValue, integer_bounds
 
 _STEP_TOLERANCE = 1e-9
 

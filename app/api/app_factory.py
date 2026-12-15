@@ -25,6 +25,9 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
+from gillbates_rct_protocol.catalog.base import is_numeric
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import DataType, StructKind
 
 from app import __version__
 from app.admin.api import (
@@ -57,8 +60,6 @@ from app.api.routers import consumption as consumption_router
 from app.api.routers import dispatch, energy, health, metrics, values, vendor, writes
 from app.api.routers import plan as plan_router
 from app.api.runtime import READY_STATES, Runtime
-from app.catalog.base import is_numeric
-from app.catalog.registry import RegistryCatalog
 from app.clock import Clock, SystemClock
 from app.config import (
     DbType,
@@ -113,7 +114,6 @@ from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import ServiceCounters
 from app.optimizer.runtime_sources import build_runtime_planning_service
 from app.optimizer.service import PlanningService
-from app.protocol.types import DataType, StructKind
 from app.scheduling.budget import WorkBudget
 from app.scheduling.heartbeat import Heartbeat
 from app.scheduling.periodic import MAX_PERIODIC_PER_DEVICE, PeriodicManager

@@ -13,13 +13,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import WRITE_COMMANDS, Command, DataType, FrameKind
 from pydantic import ValidationError
 
 from app.config import DeviceKey, EndpointKey, TokenRole
 from app.errors import DeviceTimeout, WriteRejected
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import WRITE_COMMANDS, Command, DataType, FrameKind
 from app.security.allowlist import Allowlist, AllowlistEntry
 from app.transport.counters import EndpointCounters
 from app.transport.demux import Demultiplexer, PendingTransaction
@@ -504,8 +505,8 @@ SOC_TARGET_OBJECT_ID = 0x8B9FF008
 def _shipped_settings():
     """The scaled register only exists in the shipped catalog, so the tests write against it."""
     return make_settings(
-        object_registry_path=ROOT / "app/catalog/objects.json",
-        write_allowlist_path=ROOT / "app/catalog/default_write_allowlist.json",
+        object_registry_path=shipped_registry_path(),
+        write_allowlist_path=ROOT / "app/security/default_write_allowlist.json",
         enable_write_support=True,
         write_response_timeout_ms=100,
     )
@@ -616,14 +617,15 @@ def test_bool_on_a_scaled_register_stays_a_bool_in_the_encoder() -> None:
     """Directly on the encoder, because no shipped register is both scaled and t_bool: a bool must
     not be divided, which for t_float means it is rejected as a type mismatch, not silently scaled.
     """
-    from app.catalog.registry import RegistryCatalog
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.clock import SystemClock
     from app.errors import WriteRejected
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import RctGateway
     from app.security.allowlist import Allowlist
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     gateway = RctGateway(
         catalog, MemoryCache(30, 30), SystemClock(), Allowlist({}, catalog)
     )
@@ -886,8 +888,9 @@ def test_load_allowlist_ignores_a_broken_file_when_write_support_is_off(
     whenever it merely existed, so a garbage file turned a read-only (writes-off) boot into a hard
     ConfigError. With writes off the result is now an empty allowlist and the file is never read.
     """
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import load_allowlist
-    from app.catalog.registry import RegistryCatalog
     from app.errors import ConfigError
     from tests.api_helpers import REGISTRY_FIXTURE
 

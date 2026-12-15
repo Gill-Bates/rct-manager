@@ -15,11 +15,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.api.problems import ErrorCode
-from app.catalog.registry import RegistryCatalog
 from app.config import Settings
 from app.scheduling.shutdown import ShutdownPhase, ShutdownPlan
 from app.transport.endpoint import LockReason

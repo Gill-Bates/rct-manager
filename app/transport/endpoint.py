@@ -16,6 +16,10 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import WRITE_COMMANDS, Command, FrameKind
+
 from app.clock import Clock
 from app.config import DeviceKey, EndpointKey, TransportMode
 from app.errors import (
@@ -25,9 +29,6 @@ from app.errors import (
     DeviceUnreachable,
     InboundSendRefused,
 )
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import WRITE_COMMANDS, Command, FrameKind
 from app.transport.counters import DeviceCounters, EndpointCounters
 from app.transport.demux import Demultiplexer, PendingTransaction
 from app.transport.noise import CrcLogRateLimiter

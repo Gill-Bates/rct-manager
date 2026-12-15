@@ -11,13 +11,13 @@ from datetime import timedelta
 from itertools import pairwise
 
 import pytest
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.config import DeviceKey, EndpointKey, TransportMode
 from app.errors import InboundSendRefused
-from app.protocol.frames import Frame
-from app.protocol.types import Command
 from app.transport.endpoint import EndpointConfig, TransportEndpoint
 from app.transport.send_gate import SendGate
 from app.transport.send_policy import (

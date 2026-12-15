@@ -10,7 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from app.protocol.frames import Frame
+from gillbates_rct_protocol.frames import Frame
+
 from app.transport.inbound import shorten_peer
 
 log = logging.getLogger(__name__)

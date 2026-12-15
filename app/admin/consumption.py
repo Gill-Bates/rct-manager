@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from gillbates_rct_protocol.values import ScalarValue
+
 from app.admin.consumption_backfill import WINDOW_DAYS, resolve_zone
 from app.admin.forecast_refresh import _store_thread
 from app.admin.store import AdminStore
@@ -42,7 +44,6 @@ from app.optimizer.adapters import StoredConsumptionForecastProvider
 from app.optimizer.adaptive import METHOD_ADAPTIVE, METHOD_MEDIAN
 from app.optimizer.consumption import PowerSample, aggregate_samples, buckets_to_rows, floor_to_bucket
 from app.optimizer.meter import COUNTER_METRICS, DAY_COUNTER, TOTAL_COUNTER, MeterStats, attribute_counter, meter_rows
-from app.protocol.values import ScalarValue
 
 log = logging.getLogger(__name__)
 

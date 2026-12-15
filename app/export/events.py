@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from gillbates_rct_protocol.values import ScalarValue
+
 from app.clock import Clock
 from app.config import Settings
 from app.export.lineprotocol import MAX_LINES_PER_BATCH, event_line
 from app.export.pusher import MAX_BACKOFF_SECONDS, PushError, Target, _backoff, measurement_name, write
-from app.protocol.values import ScalarValue
 from app.sqlite_safety import open_hardened_sqlite
 
 log = logging.getLogger(__name__)

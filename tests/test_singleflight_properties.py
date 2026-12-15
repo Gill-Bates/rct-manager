@@ -9,12 +9,12 @@
 import asyncio
 from types import SimpleNamespace
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.config import DeviceKey, EndpointKey
-from app.protocol.frames import Frame
-from app.protocol.types import Command
 from app.scheduling.serializer import AccessSerializer
 from app.scheduling.singleflight import SingleFlight
 from app.transport.types import (

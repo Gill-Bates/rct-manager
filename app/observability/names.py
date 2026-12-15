@@ -9,7 +9,8 @@
 import re
 from collections.abc import Iterable
 
-from app.catalog.registry import RegistryEntry
+from gillbates_rct_protocol.catalog.registry import RegistryEntry
+
 from app.errors import ConfigError
 
 _PROMETHEUS_NAME = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*")

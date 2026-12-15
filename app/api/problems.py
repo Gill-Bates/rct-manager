@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -22,7 +23,6 @@ from app.api.models import DeviceReadiness, MetricError
 from app.api.write_surface import is_write_path
 from app.config import TransportMode
 from app.errors import DeviceApiError, DeviceTimeout, DeviceUnreachable, ProtocolError
-from app.protocol.values import ScalarValue
 
 log = logging.getLogger(__name__)
 

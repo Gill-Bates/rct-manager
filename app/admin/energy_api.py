@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from gillbates_rct_protocol.catalog.base import is_numeric
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from app.admin.api import (
@@ -58,7 +59,6 @@ from app.admin.forecast_refresh import (
     spot_refresh_plan,
 )
 from app.api.routers.energy import EnergyCommandBody, EnergyStatusResponse
-from app.catalog.base import is_numeric
 from app.dispatch.battery_facts import resolve_device_battery_facts
 from app.dispatch.capabilities import (
     REGISTER_BYTE_WIDTH_MAX,

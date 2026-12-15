@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from app.catalog.registry import RegistryEntry
-from app.protocol.slave_data import SlaveData
+from gillbates_rct_protocol.catalog.registry import RegistryEntry
+from gillbates_rct_protocol.slave_data import SlaveData
+
 from app.transport.endpoint import LockReason
 
 

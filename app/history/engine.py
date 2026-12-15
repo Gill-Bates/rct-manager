@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
 from app.errors import DeviceApiError, DeviceTimeout, ProtocolError
 from app.export.pusher import PushError
 from app.history.auditor import AuditCounters, CoverageAuditor
@@ -54,7 +56,6 @@ from app.history.planner import (
 from app.history.retention import PolicyStore, RetentionAdapter, RetentionPolicy
 from app.history.verifier import CoverageVerifier, TsdbUnavailable
 from app.history.writer import HistoryWriter
-from app.protocol.timeseries import TimeSeriesPoint
 
 log = logging.getLogger(__name__)
 

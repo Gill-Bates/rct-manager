@@ -13,11 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from starlette.datastructures import Headers
 
 from app.api.body_limit import MAX_BODY_BYTES, BodyLimitMiddleware
 from app.api.middleware import RequestContextMiddleware
-from app.catalog.registry import RegistryCatalog
 from app.errors import ConfigError
 from app.security.allowlist import Allowlist
 from app.security.client_ip import ClientIpResolver
@@ -44,8 +45,8 @@ SECRET = {
 
 
 def test_shipped_files_do_not_contain_the_wifi_password() -> None:
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     assert "wifi_password" not in {e.name for e in catalog.entries()}
     assert allowed.entry("wifi_password") is None
     assert "wifi_authentication_method" in {
@@ -55,8 +56,8 @@ def test_shipped_files_do_not_contain_the_wifi_password() -> None:
 
 async def test_wifi_password_is_unknown_over_the_read_api() -> None:
     settings = make_settings(
-        object_registry_path=ROOT / "app/catalog/objects.json",
-        write_allowlist_path=ROOT / "app/catalog/default_write_allowlist.json",
+        object_registry_path=shipped_registry_path(),
+        write_allowlist_path=ROOT / "app/security/default_write_allowlist.json",
     )
     async with running_app(settings, settle=False) as h:
         single = await h.client.get("/api/v1/devices/main/metrics/wifi_password")

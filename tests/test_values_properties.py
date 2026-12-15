@@ -12,17 +12,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import DataType
+from gillbates_rct_protocol.values import decode_value, encode_value, integer_bounds
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
 from app.config import DeviceEntry
 from app.errors import DecodeLengthMismatch, DeviceUnreachable, ProtocolError
 from app.gateway.base import StaleReason
 from app.gateway.cache import MemoryCache
 from app.gateway.rct import DeviceBinding, RctGateway
-from app.protocol.types import DataType
-from app.protocol.values import decode_value, encode_value, integer_bounds
 from app.scheduling.retry import RetryConfig
 from app.scheduling.serializer import AccessSerializer
 from app.security.allowlist import Allowlist
@@ -254,8 +254,8 @@ async def _push_gateway() -> tuple:
 @settings(max_examples=100, deadline=None)
 @given(failing=st.lists(st.booleans(), min_size=1, max_size=5))
 def test_pushed_value_reaches_cache_and_every_healthy_sink(failing: list[bool]) -> None:
-    from app.protocol.frames import Frame
-    from app.protocol.types import Command, FrameKind
+    from gillbates_rct_protocol.frames import Frame
+    from gillbates_rct_protocol.types import Command, FrameKind
 
     class Sink:
         def __init__(self, fail: bool) -> None:
@@ -285,8 +285,8 @@ def test_pushed_value_reaches_cache_and_every_healthy_sink(failing: list[bool]) 
 
 
 def test_pushed_unknown_object_is_counted_and_dropped() -> None:
-    from app.protocol.frames import Frame
-    from app.protocol.types import Command, FrameKind
+    from gillbates_rct_protocol.frames import Frame
+    from gillbates_rct_protocol.types import Command, FrameKind
 
     async def scenario() -> None:
         gateway, _cache, _catalog, device, _ = await _push_gateway()

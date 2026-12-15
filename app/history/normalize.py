@@ -13,11 +13,12 @@ from datetime import UTC, datetime, time, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
 from app.gateway.rct_history import refinement_tolerance
 from app.history.catalog import LoggerFamily, LoggerSeries
 from app.history.discovery import UNSET_CLOCK_CUTOFF
 from app.history.ledger import LedgerDb
-from app.protocol.timeseries import TimeSeriesPoint
 
 SOURCE = "rct_logger"
 COLLISION_REASON = "timestamp_collision"

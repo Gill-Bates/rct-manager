@@ -11,9 +11,9 @@ import json
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import ObjectRegistry, RegistryCatalog
 
 from app.api.app_factory import _DASHBOARD_METRIC_NAMES, create_app
-from app.catalog.registry import ObjectRegistry, RegistryCatalog
 from app.errors import ConfigError
 from app.observability.names import build_metric_names
 from app.scheduling.periodic import MAX_PERIODIC_PER_DEVICE
@@ -204,9 +204,9 @@ def test_expected_payload_falls_back_to_the_default_width_for_a_fixed_size_type(
     """P3-02: a fixed-size int/float entry usually omits byte_width in the shipped catalog, so
     expected_payload must honour its "payload size for fixed-size types" contract by falling back
     to DEFAULT_WIDTHS instead of returning None."""
-    from app.catalog.registry import RegistryEntry
-    from app.protocol.types import DataType
-    from app.protocol.values import DEFAULT_WIDTHS
+    from gillbates_rct_protocol.catalog.registry import RegistryEntry
+    from gillbates_rct_protocol.types import DataType
+    from gillbates_rct_protocol.values import DEFAULT_WIDTHS
 
     def entry(data_type: DataType, value_type: str, **extra) -> RegistryEntry:
         return RegistryEntry(

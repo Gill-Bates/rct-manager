@@ -43,7 +43,7 @@ docs = [
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.catalog" = ["*.json"]
+"app.security" = ["*.json"]
 "app.admin" = ["templates/*.html", "static/*", "static/**/*", "*.json"]
 "app.api" = ["docs_static/*"]
 

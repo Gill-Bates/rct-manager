@@ -10,13 +10,13 @@ import logging
 import math
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
 from app.errors import ConfigError
 from app.gateway.cache import MemoryCache
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
@@ -206,7 +206,7 @@ async def test_metrics_are_reachable_without_token_when_the_scrape_token_is_not_
         assert (await h.client.get("/metrics")).status_code == 200
 
 
-HELP_CATALOG = RegistryCatalog.from_file(Path(__file__).parents[1] / "app/catalog/objects.json")
+HELP_CATALOG = RegistryCatalog.from_file(shipped_registry_path())
 
 
 HELP_NUMERIC = [e for e in HELP_CATALOG.entries() if e.value_type.value not in ("string", "object")]

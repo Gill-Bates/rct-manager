@@ -14,8 +14,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
 from app.admin.store import AdminStore
-from app.catalog.registry import RegistryCatalog
 from app.config import DeviceEntry
 from app.dispatch.battery_facts import resolve_battery_facts
 from app.dispatch.models import DeviceLimits

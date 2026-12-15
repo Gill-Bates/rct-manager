@@ -16,9 +16,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
 from app.admin.store import AdminStore
-from app.catalog.registry import RegistryCatalog
 from tests.api_helpers import READ_TOKEN, float_payload, make_settings, running_app
 
 PUBLIC_READER = {"Authorization": f"Bearer {READ_TOKEN}"}

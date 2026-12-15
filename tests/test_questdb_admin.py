@@ -11,8 +11,9 @@ import re
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
-from app.catalog.registry import RegistryCatalog
 from app.export.questdb_admin import (
     MAX_EXEC_TARGET_BYTES,
     PRESETS,
@@ -269,7 +270,7 @@ def test_a_view_that_is_not_refreshed_yet_warns_only_when_the_lag_persists(caplo
 
 
 _CATALOG_VALUES = sorted(
-    {prometheus_name(e) for e in RegistryCatalog.from_file(_ROOT / "app" / "catalog" / "objects.json").entries()}
+    {prometheus_name(e) for e in RegistryCatalog.from_file(shipped_registry_path()).entries()}
 )
 CATALOG_COLUMNS = {
     "timestamp": "TIMESTAMP",

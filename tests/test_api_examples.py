@@ -10,8 +10,8 @@ import asyncio
 import json
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
-from app.catalog.registry import RegistryCatalog
 from app.gateway.base import DeviceState
 from app.scheduling.heartbeat import LivenessSource
 from app.scheduling.shutdown import ShutdownPhase, ShutdownPlan

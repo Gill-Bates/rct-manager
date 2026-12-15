@@ -32,6 +32,8 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.values import DEFAULT_WIDTHS
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.admin.dispatch_api import (
@@ -50,13 +52,11 @@ from app.admin.energy_api import (
     verification_records,
     verification_write_lock,
 )
-from app.catalog.registry import RegistryCatalog
 from app.dispatch.capabilities import CapabilityName
 from app.dispatch.controller import CapabilityConflict
 from app.dispatch.models import DispatchCommand, DispatchMode, DispatchState
 from app.errors import DeviceApiError
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.protocol.values import DEFAULT_WIDTHS
 
 router = APIRouter(
     prefix="/admin/api/energy/devices/{device_id}/verification-assistant",

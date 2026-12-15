@@ -40,6 +40,8 @@ from typing import Any
 if "app" not in sys.modules:
     sys.path.insert(0, os.getcwd())  # run from the repository root
 
+from gillbates_rct_protocol.types import Command
+
 from app.api.app_factory import (
     _MODULE_INVENTORY_NAMES,
     _build,
@@ -53,7 +55,6 @@ from app.gateway.battery_inventory import (
     _battery_tower_present,
     _raw_battery_module_report,
 )
-from app.protocol.types import Command
 from app.transport.endpoint import EndpointState
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame
 

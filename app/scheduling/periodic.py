@@ -10,11 +10,12 @@ import asyncio
 import logging
 from collections.abc import Sequence
 
+from gillbates_rct_protocol.types import Command, DataType
+from gillbates_rct_protocol.values import decode_value, encode_value
+
 from app.clock import Clock
 from app.config import DeviceKey
 from app.errors import ConfigError, DeviceApiError
-from app.protocol.types import Command, DataType
-from app.protocol.values import decode_value, encode_value
 from app.scheduling.serializer import AccessSerializer
 from app.transport.endpoint import EndpointState, TransportEndpoint
 from app.transport.send_policy import PAS_PERIOD_OBJECT_ID

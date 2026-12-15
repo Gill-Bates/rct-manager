@@ -15,6 +15,7 @@ from ipaddress import IPv4Address, ip_address
 from pathlib import Path
 from typing import Any, Literal, Self
 
+from gillbates_rct_protocol.catalog import shipped_registry_path
 from pydantic import (
     BaseModel,
     Field,
@@ -411,7 +412,7 @@ class Settings(BaseSettings):
 
     # Devices, registry, decoding
     devices: list[DeviceEntry] = Field(default_factory=list)
-    object_registry_path: Path = _PROJECT_DIR / "app" / "catalog" / "objects.json"
+    object_registry_path: Path = shipped_registry_path()
     string_encoding: StringEncoding = StringEncoding.UTF8
 
     # Timeouts, retries, pacing
@@ -464,7 +465,7 @@ class Settings(BaseSettings):
     # Writes
     enable_write_support: bool = False
     write_allowlist_path: Path = (
-        _PROJECT_DIR / "app" / "catalog" / "default_write_allowlist.json"
+        _PROJECT_DIR / "app" / "security" / "default_write_allowlist.json"
     )
 
     # Battery dispatch. Hardware-dependent values have no guessed default and fail closed: the

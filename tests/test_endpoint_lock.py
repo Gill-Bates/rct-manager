@@ -9,8 +9,9 @@
 import asyncio
 from datetime import timedelta
 
+from gillbates_rct_protocol.types import BOOTLOADER_MAGIC
+
 from app.errors import DeviceMaintenance
-from app.protocol.types import BOOTLOADER_MAGIC
 from app.transport.endpoint import EndpointConfig, EndpointState, TransportEndpoint
 from tests.conftest import ManualClock
 from tests.fakes import FakeNetwork

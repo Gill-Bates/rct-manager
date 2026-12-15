@@ -12,8 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 
-from app.catalog.registry import RegistryCatalog
 from app.config import (
     SYSTEM_READBACK_TIMEOUT_SECONDS,
     DeviceEntry,
@@ -29,8 +32,6 @@ from app.gateway.rct import (
     RctGateway,
 )
 from app.gateway.vendor import SlaveDiscovery
-from app.protocol.frames import Frame
-from app.protocol.types import Command
 from app.scheduling.budget import WorkBudget
 from app.scheduling.heartbeat import Heartbeat, LivenessSource
 from app.scheduling.retry import RetryConfig, execute_read
@@ -595,7 +596,7 @@ async def test_cancelled_read_cancels_the_endpoint_call() -> None:
 
 # Static module serials are read by a bounded inventory pass, not the periodic set.
 
-_SHIPPED_REGISTRY = Path(__file__).resolve().parents[1] / "app" / "catalog" / "objects.json"
+_SHIPPED_REGISTRY = shipped_registry_path()
 
 
 async def _inventory_gateway(populated: dict[str, bytes], unanswered: set[str]):
@@ -832,16 +833,15 @@ def test_history_query_is_a_read_through_the_device_serializer_without_write_sup
     import struct
     from datetime import UTC, datetime
 
-    from app.protocol.types import WRITE_COMMANDS
+    from gillbates_rct_protocol.types import WRITE_COMMANDS
 
-    root = Path(__file__).resolve().parent.parent
 
     async def scenario():
         clock = AutoClock()
         net = FakeNetwork(clock)
         net.answer_writes = True
         net.freeze_writes = True  # the fake would otherwise store the request as the reply
-        catalog = RegistryCatalog.from_file(root / "app" / "catalog" / "objects.json")
+        catalog = RegistryCatalog.from_file(shipped_registry_path())
         gateway = RctGateway(
             catalog, MemoryCache(30, 30), clock, Allowlist({}, catalog), retry=RetryConfig(response_timeout_seconds=0.5)
         )

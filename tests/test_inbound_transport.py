@@ -13,10 +13,13 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
 from app.config import DeviceEntry, DeviceKey, TransportMode
 from app.errors import ConfigError, DeviceUnreachable, InboundSendRefused
 from app.gateway.base import DeviceState
@@ -25,8 +28,6 @@ from app.gateway.inbound_probe import LOGGER_PROBE_METRIC, DiagnosticProbe, Prob
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.history.gates import GateId, GateState, GateStore
 from app.history.ledger import LedgerDb
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.types import Command
 from app.scheduling.periodic import PAS_PERIOD_OBJECT_ID, PeriodicManager
 from app.scheduling.serializer import AccessSerializer
 from app.security.allowlist import Allowlist
@@ -728,7 +729,7 @@ async def _probe_setup(tmp_path, *, capture: bool, behavior=None):
     net = FakeNetwork(clock)
     if behavior is not None:
         net.behavior = behavior
-    catalog = RegistryCatalog.from_file(Path(__file__).resolve().parent.parent / "app" / "catalog" / "objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     gateway = RctGateway(catalog, MemoryCache(10, 20), clock, Allowlist({}, catalog), inbound=True)
     device = DeviceEntry(device_id="inv1", host="10.0.0.5")
     recorder = CaptureRecorder(clock.monotonic, clock.now) if capture else None

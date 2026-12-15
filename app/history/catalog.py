@@ -10,8 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from app.catalog.registry import RegistryEntry
-from app.protocol.types import DataType
+from gillbates_rct_protocol.catalog.registry import RegistryEntry
+from gillbates_rct_protocol.types import DataType
 
 
 class LoggerFamily(StrEnum):

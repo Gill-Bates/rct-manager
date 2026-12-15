@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Protocol
 
-from app.protocol.values import ScalarValue
+from gillbates_rct_protocol.values import ScalarValue
 
 type CacheKey = tuple[str, str]  # (device id, metric name)
 type Origin = Literal["transaction", "periodic", "push"]

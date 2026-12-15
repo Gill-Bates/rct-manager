@@ -8,9 +8,9 @@
 
 from datetime import datetime
 
+from gillbates_rct_protocol.types import DataType
 from pydantic import BaseModel
 
-from app.protocol.types import DataType
 from app.transport.endpoint import LockReason
 
 

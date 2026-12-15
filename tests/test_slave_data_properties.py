@@ -10,16 +10,16 @@ import math
 import struct
 
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
-
-from app.errors import DecodeLengthMismatch, ProtocolError
-from app.protocol.slave_data import (
+from gillbates_rct_protocol.slave_data import (
     SLAVE_DATA_SIZE,
     SlaveData,
     decode_slave_data,
     encode_slave_data,
 )
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from app.errors import DecodeLengthMismatch, ProtocolError
 
 _f32 = st.floats(width=32, allow_nan=False, allow_infinity=False)
 _text = st.text(alphabet=st.characters(min_codepoint=0x20, max_codepoint=0x7E), max_size=15)

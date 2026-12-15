@@ -20,6 +20,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.base import is_numeric
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import WRITE_COMMANDS
+from gillbates_rct_protocol.values import encode_value
 from starlette.requests import Request
 
 from app.admin.energy_verification import (
@@ -36,15 +41,11 @@ from app.api.app_factory import (
     create_app,
 )
 from app.api.problems import _is_write_path
-from app.catalog.base import is_numeric
-from app.catalog.registry import RegistryCatalog
 from app.energy.models import EnergyMode, ModeRecord
 from app.gateway.battery_inventory import (
     CapacityCalibrationSample,
     MeasuredBatteryCapacity,
 )
-from app.protocol.types import WRITE_COMMANDS
-from app.protocol.values import encode_value
 from app.scheduling.shutdown import ShutdownPlan
 from tests.api_helpers import (
     DISPATCH_WRITE_NAMES,
@@ -121,7 +122,7 @@ def characterization_settings(tmp_path: Path, **overrides):
     path = Path(settings.object_registry_path)
     registry = json.loads(path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     names = {
         "power_mng_battery_type",
@@ -2832,7 +2833,7 @@ async def test_dynamic_plan_uses_real_module_inventory_without_capacity_override
     registry_path = Path(config.object_registry_path)
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     module_names = {
         f"{prefix}_module_sn_{slot}"
@@ -3038,7 +3039,7 @@ def _module_inventory_settings(tmp_path: Path, *, enable_write_support: bool = F
     registry_path = Path(config.object_registry_path)
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     module_names = {
         f"{prefix}_module_sn_{slot}"

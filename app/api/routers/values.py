@@ -13,6 +13,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from gillbates_rct_protocol.catalog.base import NeutralValueType
 
 from app.api.models import MetricCollection, MetricError, MetricValue
 from app.api.problems import (
@@ -24,7 +25,6 @@ from app.api.problems import (
     problem_responses,
 )
 from app.api.runtime import Runtime, RuntimeDep, echo_name
-from app.catalog.base import NeutralValueType
 from app.errors import DeviceApiError
 from app.gateway.base import MetricReading
 from app.security.dependencies import require_read

@@ -19,12 +19,14 @@ import struct
 import sys
 from pathlib import Path
 
-from app.catalog.registry import RegistryCatalog, RegistryEntry
-from app.protocol.frames import encode_frame
-from app.protocol.slave_data import SLAVE_DATA_SIZE
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command, DataType
-from app.protocol.values import decode_value, encode_value
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog, RegistryEntry
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.slave_data import SLAVE_DATA_SIZE
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command, DataType
+from gillbates_rct_protocol.values import decode_value, encode_value
+
 from tests.fakes import response_to
 
 VALUES = {
@@ -91,9 +93,7 @@ def _default_payload(entry: RegistryEntry | None) -> bytes:
 
 
 def _by_object_id() -> tuple[dict[int, bytes], dict[int, RegistryEntry]]:
-    catalog = RegistryCatalog.from_file(
-        Path(__file__).resolve().parents[2] / "app" / "catalog" / "objects.json"
-    )
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     entries = {entry.object_id: entry for entry in catalog.entries()}
     payloads = {
         catalog.object_entry(name).object_id: struct.pack(">f", value)

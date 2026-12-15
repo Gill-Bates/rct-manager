@@ -11,12 +11,12 @@ import re
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.crc import crc16_ccitt
+from gillbates_rct_protocol.escaping import escape_body, unescape_body
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command
 
-from app.protocol.crc import crc16_ccitt
-from app.protocol.escaping import escape_body, unescape_body
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command
 from app.transport.noise import (
     BURST_GAP_SECONDS,
     CRC_MIN_ERRORS,
@@ -77,11 +77,11 @@ def test_underdeclared_long_frame_is_recovered() -> None:
 
 def test_successful_length_corrections_only_log_debug(caplog) -> None:
     parser = StreamParser()
-    with caplog.at_level(logging.DEBUG, logger="app.protocol.stream"):
+    with caplog.at_level(logging.DEBUG, logger="gillbates_rct_protocol.stream"):
         frames = parser.feed(DEVICE["a"] + NULL + DEVICE["c"] + NULL + TRAILER)
     assert len(frames) == 3
     assert parser.stats.length_field_corrected == 2
-    records = [record for record in caplog.records if record.name == "app.protocol.stream"]
+    records = [record for record in caplog.records if record.name == "gillbates_rct_protocol.stream"]
     assert len(records) == 2
     assert all(record.levelno == logging.DEBUG for record in records)
     assert all("Corrected length field" in record.getMessage() for record in records)
@@ -216,8 +216,9 @@ def test_long_frame_reaches_the_demultiplexer_with_its_full_payload() -> None:
     import asyncio
     from datetime import UTC, datetime
 
+    from gillbates_rct_protocol.types import FrameKind
+
     from app.config import DeviceKey, EndpointKey
-    from app.protocol.types import FrameKind
     from app.transport.counters import EndpointCounters
     from app.transport.demux import Demultiplexer
     from app.transport.receiver import ArrivalLedger, Receiver, ReceiverExit
@@ -388,11 +389,11 @@ def test_single_crc_mismatch_is_counted_and_logged_at_debug_not_warning(caplog: 
     counts them and logs the per-frame detail at DEBUG. A real CRC failure is still dropped."""
     good = Frame(Command.RESPONSE, 0x2222, b"\x05\x06\x07\x08")
     parser = StreamParser()
-    with caplog.at_level(logging.DEBUG, logger="app.protocol.stream"):
+    with caplog.at_level(logging.DEBUG, logger="gillbates_rct_protocol.stream"):
         frames = parser.feed(_corrupt_crc_frame() + NULL + encode_frame(good))
     assert frames == [good]  # the corrupt frame is dropped, the valid one still arrives
     assert parser.stats.crc_errors == 1
-    records = [r for r in caplog.records if r.name == "app.protocol.stream"]
+    records = [r for r in caplog.records if r.name == "gillbates_rct_protocol.stream"]
     assert records and all(r.levelno == logging.DEBUG for r in records)
     assert not [r for r in records if r.levelno >= logging.WARNING]
     assert any("CRC mismatch" in r.getMessage() for r in records)
@@ -595,7 +596,8 @@ def _unsolicited_lines(caplog) -> list[str]:
 
 def test_unsolicited_burst_logs_one_start_line_then_one_summary_per_window(caplog) -> None:
     """Requested and periodic frames stay silent; a burst of many objects is not one line per object."""
-    from app.protocol.types import FrameKind
+    from gillbates_rct_protocol.types import FrameKind
+
     from app.transport.types import make_frame
 
     clock = [10.0]

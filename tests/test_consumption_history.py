@@ -735,8 +735,9 @@ async def test_daily_backfill_always_starts_without_a_switch(tmp_path) -> None:
 
 
 def _day_history(points):
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         async def query_history_series(self, device_id, name, before):
@@ -790,8 +791,9 @@ def test_day_logger_uses_wall_clock_date_at_local_midnight_boundary() -> None:
     from datetime import date
     from zoneinfo import ZoneInfo
 
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         query_before = None
@@ -819,8 +821,9 @@ def test_day_logger_uses_wall_clock_date_at_local_midnight_boundary() -> None:
 
 
 def test_day_logger_discards_invalid_and_implausible_values() -> None:
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         async def query_history_series(self, device_id, name, before):

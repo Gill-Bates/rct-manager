@@ -9,10 +9,11 @@
 from collections.abc import Iterable
 from enum import StrEnum
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
+
 from app.config import TransportMode
 from app.errors import InboundSendRefused
-from app.protocol.frames import Frame
-from app.protocol.types import Command
 
 PAS_PERIOD_OBJECT_ID = 0x9C8FE559
 INVERTER_SERIAL_OBJECT_ID = 0x7924ABD9

@@ -13,11 +13,11 @@ frame counter, lock state or periodic registration count.
 from datetime import datetime
 from typing import Literal
 
+from gillbates_rct_protocol.catalog.base import NeutralValueType
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, Field
 
-from app.catalog.base import NeutralValueType
 from app.gateway.base import DeviceState, StaleReason
-from app.protocol.values import ScalarValue
 
 __all__ = [
     "ActionResult",

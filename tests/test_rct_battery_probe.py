@@ -12,10 +12,10 @@ import socket
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command
 
-from app.protocol.frames import encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command
 from tests.e2e.fake_inverter import _by_object_id, _default_payload
 from tests.fakes import response_to
 

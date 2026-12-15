@@ -19,10 +19,11 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
 from app.errors import DeviceTimeout, ProtocolError
 from app.history.catalog import LoggerSeries
 from app.history.ledger import LedgerDb
-from app.protocol.timeseries import TimeSeriesPoint
 
 log = logging.getLogger(__name__)
 

@@ -9,16 +9,17 @@
 import asyncio
 import selectors
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.types import Command, DataType, FrameKind
+from gillbates_rct_protocol.values import encode_value
 
-from app.catalog.registry import RegistryCatalog
 from app.config import DeviceKey, EndpointKey, FreshPeriodicMode
 from app.errors import DeviceUnreachable, FreshNotAvailable, QueueFullError
 from app.observability.names import prometheus_name
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.types import Command, DataType, FrameKind
-from app.protocol.values import encode_value
 from app.scheduling.periodic import (
     PAS_PERIOD_OBJECT_ID,
     RETRY_BASE_SECONDS,
@@ -794,7 +795,7 @@ def _single_tower_settings():
     # device that answers its preselected metrics but never answers any placeholder register.
     return make_settings(
         object_registry_path=ROOT_CATALOG,
-        write_allowlist_path=ROOT_CATALOG.parent / "default_write_allowlist.json",
+        write_allowlist_path=Path(__file__).resolve().parents[1] / "app" / "security" / "default_write_allowlist.json",
     )
 
 
