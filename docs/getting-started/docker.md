@@ -1,19 +1,18 @@
 # Docker
 
-The repository ships `docker/Dockerfile`, `docker/compose.yaml` and `docker/build.sh`. Tagged
+The repository ships `docker/Dockerfile`, `docker/docker-compose.yaml` and `docker/build.sh`. Tagged
 releases are published multi-arch (`linux/amd64`, `linux/arm64`) to Docker Hub as
 [`giiibates/rct-manager`](https://hub.docker.com/r/giiibates/rct-manager), with Trivy scanning, an
-SBOM and provenance attestation (`.github/workflows/release.yml`). `docker/compose.yaml` defaults
+SBOM and provenance attestation (`.github/workflows/release.yml`). `docker/docker-compose.yaml` defaults
 to that image; set `RCT_API_TAG` to the release to run.
 
 ## Run with Compose
 
 ```sh
-cp settings.env.example settings.env      # then edit it
-openssl rand -base64 32   # put the result in HMAC_SECRET
-RCT_API_TAG=latest docker compose -f docker/compose.yaml up -d
-RCT_API_TAG=latest docker compose -f docker/compose.yaml logs rct-api
-RCT_API_TAG=latest docker compose -f docker/compose.yaml run --rm rct-api validate
+export HMAC_SECRET=$(openssl rand -base64 32)   # keep it: it encrypts the database
+RCT_API_TAG=latest docker compose -f docker/docker-compose.yaml up -d
+RCT_API_TAG=latest docker compose -f docker/docker-compose.yaml logs rct-api
+RCT_API_TAG=latest docker compose -f docker/docker-compose.yaml run --rm rct-api validate
 ```
 
 `RCT_API_TAG` selects the version (for example `latest` or `1.2.1`).
@@ -23,11 +22,12 @@ RCT_API_TAG=latest docker compose -f docker/compose.yaml run --rm rct-api valida
 
     ```sh
     RCT_API_IMAGE=docker.cirrio.de/rct-api RCT_API_TAG=latest \
-      docker compose -f docker/compose.yaml up -d
+      docker compose -f docker/docker-compose.yaml up -d
     ```
 
-Compose reads `../settings.env` relative to `docker/compose.yaml` (see
-[Configuration](configuration.md)). GUI settings, passwords and PAT records persist in the
+Compose passes only `HMAC_SECRET`, `BIND_ADDRESS` and `ALLOW_NON_LOOPBACK_BIND` to the container and reads no
+`settings.env`. Export `HMAC_SECRET` in the shell or put it in `docker/.env`, which Compose reads next
+to the compose file; it must stay the same across restarts (see [Configuration](configuration.md)). GUI settings, passwords and PAT records persist in the
 `rct-data` volume at `/app/data/rct.db`.
 
 !!! warning "Bind address inside the container"
@@ -44,7 +44,7 @@ Compose reads `../settings.env` relative to `docker/compose.yaml` (see
     port. The GUI warns before applying the change.
 
 The shell variables `RCT_API_PORT` (host port, default `8000`), `RCT_INBOUND_PORT` (host port of the inbound gateway, default `8899`; the container side stays `8899`), `RCT_API_TAG` (image tag, required: Compose stops
-without it) and `TZ` (default `Etc/UTC`) are read by `docker/compose.yaml` itself.
+without it) and `HMAC_SECRET` (required) are read by `docker/docker-compose.yaml` itself.
 
 ## Tokens
 
@@ -53,7 +53,7 @@ password in the `FIRST START` block of the container logs (see
 [Authentication](../configuration/authentication.md#administration-login)):
 
 ```sh
-docker compose -f docker/compose.yaml logs rct-api
+docker compose -f docker/docker-compose.yaml logs rct-api
 ```
 
 Log in as `admin`, change the password and create a PAT on **API tokens**. The container runs as
@@ -61,7 +61,7 @@ uid 10001 and the volume is writable by that user. Keep volume and secret across
 tokens, authentication and write support are GUI settings; the former environment variables are
 ignored (warning at startup, devices on INFO). See [Configuration](configuration.md).
 
-## Hardening in `compose.yaml`
+## Hardening in `docker-compose.yaml`
 
 | Setting                           | Value                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------- |
@@ -87,7 +87,7 @@ The container starts as root; `/entrypoint.sh` prepares the data volume, drops t
 4. `serve` (the default), `validate` and options such as `--env-file` are passed to the
    application; any other command runs as `rctapi`. Arguments never skip the privilege drop.
 
-The ownership repair is why `compose.yaml` adds `CHOWN`, `SETUID` and `SETGID` back after
+The ownership repair is why `docker-compose.yaml` adds `CHOWN`, `SETUID` and `SETGID` back after
 `cap_drop: ALL`; the server runs without capabilities. Without `DAC_OVERRIDE` and `FOWNER`,
 content owned by another non-root uid (for example a foreign bind mount) is not repaired and logs
 a warning: run `chown -R 10001:10001 <dir>` on the host.

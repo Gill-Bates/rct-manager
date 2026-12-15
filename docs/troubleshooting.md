@@ -21,14 +21,14 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 - **Likely cause:** the service listens on loopback inside the container, or `BIND_PORT` differs from
   the container side of the port mapping (also after changing the port in the GUI). A loopback bind in
   a container logs a warning at start.
-- **First check:** `docker compose -f docker/compose.yaml logs rct-api` for the bind warning.
+- **First check:** `docker compose -f docker/docker-compose.yaml logs rct-api` for the bind warning.
 - **Fix:** set `BIND_ADDRESS=0.0.0.0` and the GUI option "behind reverse proxy", and keep `BIND_PORT`
   equal to the container port of the mapping. See [Docker](getting-started/docker.md) and
   [Network and TLS](configuration/network.md#listener-and-container-port).
 
 ## The start is refused
 
-- **First check:** `python -m app validate` (or `docker compose -f docker/compose.yaml run --rm
+- **First check:** `python -m app validate` (or `docker compose -f docker/docker-compose.yaml run --rm
   rct-api validate`).
 - **Typical causes and fixes:**
     - a GUI device list with more than one device without network id on the same endpoint: give each

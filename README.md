@@ -77,8 +77,8 @@ inverter's hardware.
 ## 🚀 Quick start
 
 ```sh
-cp settings.env.example settings.env   # set HMAC_SECRET, e.g. openssl rand -base64 32
-RCT_API_TAG=latest docker compose -f docker/compose.yaml up -d
+export HMAC_SECRET=$(openssl rand -base64 32)   # keep it: it encrypts the database
+RCT_API_TAG=latest docker compose -f docker/docker-compose.yaml up -d
 ```
 
 Open `http://127.0.0.1:8000/` and log in with the one-time `admin` password from the startup
