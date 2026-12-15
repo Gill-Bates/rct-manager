@@ -41,3 +41,11 @@ node_modules/
 test-results/
 playwright-report/
 artifacts/
+
+# Native extensions and coverage artifacts
+*.so
+*.pyd
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
