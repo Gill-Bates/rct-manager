@@ -59,6 +59,7 @@ RUN --mount=type=bind,from=libs,source=/wheels,target=/tmp/libs-wheels \
     && uv pip install --python /opt/venv/bin/python --no-cache --no-deps /tmp/libs-wheels/gillbates_*.whl \
     && /opt/venv/bin/python -c "import gillbates_rct_history, gillbates_rct_protocol" \
     && find /opt/venv -type d -name __pycache__ -path "*/gillbates_*" -prune -exec rm -rf {} + \
+    && find /opt/venv -path "*/gillbates_*.dist-info/uv_cache.json" -delete \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Runtime stage -----------------------------------------------------------
