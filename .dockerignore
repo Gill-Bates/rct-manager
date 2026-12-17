@@ -29,6 +29,7 @@ docs/
 tests/
 docker/
 !docker/entrypoint.sh
+!docker/check_private_packages.py
 .github/
 tools/
 package.json
