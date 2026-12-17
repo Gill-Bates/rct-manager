@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
+  <a href="https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MPL%202.0-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white" alt="Python 3.14+">
   <img src="https://img.shields.io/badge/Platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey?logo=linux&logoColor=white" alt="Platform">
   <a href="https://hub.docker.com/r/giiibates/rct-manager"><img src="https://img.shields.io/docker/pulls/giiibates/rct-manager?logo=docker&label=pulls" alt="Docker Pulls"></a>
@@ -110,7 +110,9 @@ missing or does not work as expected, open an
 
 ## License
 
-Released under the [MIT License](https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE).
+RCT Manager is released under the [Mozilla Public License 2.0](https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE).
+
+The image also contains proprietary `gillbates-*` libraries as compiled modules. They are licensed under the Gill-Bates Proprietary Non-Commercial Software License: personal, non-commercial use as part of this image is allowed, any commercial use needs prior written permission. Their license texts ship inside the image, in the `*.dist-info/licenses` directory of each package.
 Third-party components retain their respective licenses.
 
 <p align="center">

@@ -15,7 +15,7 @@ hide:
 <p align="center">
   <a href="https://github.com/Gill-Bates/rct-manager/releases"><img src="https://img.shields.io/github/v/release/Gill-Bates/rct-manager?logo=github&logoColor=white" alt="GitHub Release"></a>
   <a href="https://hub.docker.com/r/giiibates/rct-manager"><img src="https://img.shields.io/docker/pulls/giiibates/rct-manager?logo=docker&logoColor=white" alt="Docker Pulls"></a>
-  <a href="https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
+  <a href="https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MPL%202.0-green.svg" alt="License"></a>
 </p>
 
 ---
@@ -118,7 +118,7 @@ python -m app  # or run the container, see Docker
 | Errors | RFC 9457 problem details |
 | Monitoring | Prometheus text format at `GET /metrics`; optional push export to InfluxDB 2 or QuestDB |
 | Transport | Plain HTTP; TLS terminates at a reverse proxy |
-| License | [MIT](https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE) |
+| License | [MPL-2.0](https://github.com/Gill-Bates/rct-manager/blob/main/LICENSE) |
 
 ## Where to go next
 

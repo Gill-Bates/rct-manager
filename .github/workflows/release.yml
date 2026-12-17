@@ -405,6 +405,14 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      # The image must hold the private gillbates-* packages as stripped compiled modules only.
+      - name: Verify private packages ship compiled code only
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ env.VERSION }}-${{ matrix.arch }}
+        run: |
+          docker run --rm -i --entrypoint python "$IMAGE" \
+            - --require-stripped tree /opt/venv/lib/python3.14/site-packages < docker/check_private_packages.py
+
       - name: Remove smoke-test container
         if: always()
         run: docker rm -f "rct-smoketest-${{ matrix.arch }}" 2>/dev/null || true

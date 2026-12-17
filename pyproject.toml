@@ -8,7 +8,7 @@ version = "1.2.3"
 description = "Your RCT Power inverter is just one REST call away."
 requires-python = ">=3.14"
 authors = [{ name = "Gill-Bates" }]
-license = "MIT"
+license = "MPL-2.0"
 license-files = ["LICENSE"]
 dependencies = [
     "argon2-cffi>=25.1",
