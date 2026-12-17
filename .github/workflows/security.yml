@@ -28,7 +28,7 @@ env:
 jobs:
   resolve:
     name: Resolve published digests
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -69,7 +69,7 @@ jobs:
   scan:
     name: Trivy rescan (${{ matrix.arch }})
     needs: resolve
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

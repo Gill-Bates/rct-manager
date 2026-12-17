@@ -26,7 +26,7 @@ jobs:
     name: Ruff + pytest
     # Named image instead of ubuntu-latest, so two runs of one commit cannot
     # disagree about the OS during the runner-image migration.
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -83,7 +83,7 @@ jobs:
 
   actions:
     name: Workflow lint
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -115,7 +115,7 @@ jobs:
 
   source-scan:
     name: Source tree scan
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -140,7 +140,7 @@ jobs:
 
   container:
     name: Dockerfile + build script
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -166,7 +166,7 @@ jobs:
 
   manifest:
     name: pyproject.toml is the only manifest
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Checkout repository

@@ -44,7 +44,7 @@ jobs:
 
   meta:
     name: Validate release metadata
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
@@ -265,7 +265,7 @@ jobs:
         # exists to rule out.
         include:
           - arch: amd64
-            runner: ubuntu-26.04
+            runner: ubuntu-latest
             platform: linux/amd64
           - arch: arm64
             runner: ubuntu-26.04-arm
@@ -503,7 +503,7 @@ jobs:
     name: Create multi-arch manifest
     needs: [meta, build]
     if: needs.build.result == 'success'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -727,7 +727,7 @@ jobs:
     # failed): a stray ${VERSION}-<arch> tag is pullable but belongs to no
     # published version. Deleting a tag that was never pushed is a 404, handled below.
     if: ${{ !cancelled() && needs.meta.result == 'success' }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -788,7 +788,7 @@ jobs:
     name: Create GitHub Release
     needs: [meta, manifest, cleanup]
     if: ${{ !cancelled() && needs.manifest.result == 'success' && needs.cleanup.result != 'cancelled' }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
