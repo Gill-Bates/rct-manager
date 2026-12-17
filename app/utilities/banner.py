@@ -14,10 +14,11 @@ through the logger, so the art carries no timestamp and no level prefix.
 import functools
 import os
 import platform
-import sys
+
+from gillbates_logging import print_banner as _print_banner
+from gillbates_logging import render_banner
 
 from app import __build__, __version__
-from app.observability.logging_setup import use_colors
 
 _WORDMARK = r"""
           _                                                     
@@ -27,9 +28,6 @@ _WORDMARK = r"""
 |_|  \___|\__| (_) |_| |_| |_|\__,_|_| |_|\__,_|\__, |\___|_|   
                                                 |___/
 """.strip("\n")
-
-_CYAN = "\033[96m"
-_RESET = "\033[0m"
 
 
 @functools.cache
@@ -55,22 +53,18 @@ def build_date() -> str:
     return os.environ.get("BUILD_DATE", "").strip().split("T", 1)[0].replace("unknown", "")
 
 
-def banner() -> str:
-    """The banner as one block: wordmark plus centred text lines."""
+def _banner_parts() -> tuple[str, list[str]]:
     built = build_date()
     title = f"RCT Power REST gateway v{resolve_version()} ({build_info()})"
-    text_lines = [
-        title + (f"  -  built {built}" if built else ""),
-        "(C) 2026 by Gill-Bates (https://github.com/Gill-Bates/docker-repo)",
+    return title + (f"  -  built {built}" if built else ""), [
+        "(C) 2026 by Gill-Bates (https://github.com/Gill-Bates/docker-repo)"
     ]
-    art_lines = [line.rstrip() for line in _WORDMARK.splitlines()]  # trailing blanks would skew the width
-    art_width = max((len(line) for line in art_lines), default=0)
-    width = max(art_width, *(len(line) for line in text_lines))
 
-    pad = " " * ((width - art_width) // 2)
-    centred_art = "\n".join(pad + line for line in art_lines)
-    centred_text = "\n".join(line.center(width).rstrip() for line in text_lines)
-    return f"\n{centred_art}\n\n{centred_text}\n"
+
+def banner() -> str:
+    """The banner as one block: wordmark plus centred text lines."""
+    title, details = _banner_parts()
+    return "\n" + render_banner(_WORDMARK, title, details)
 
 
 def environment() -> str:
@@ -83,12 +77,9 @@ def print_banner() -> None:
 
     Never raises: a cosmetic banner must not be able to take the gateway down.
     """
-    if not sys.stdout:
-        return
     try:
-        text = banner()
-        sys.stdout.write(f"{_CYAN}{text}{_RESET}\n" if use_colors(sys.stdout) else f"{text}\n")
-        sys.stdout.flush()
+        title, details = _banner_parts()
+        _print_banner(_WORDMARK, title, details)
     except Exception:  # noqa: BLE001, S110  # closed stdout or encoding glitches must not break startup
         pass
 

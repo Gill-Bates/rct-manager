@@ -105,14 +105,18 @@ the image labels (the SHA is the build hash `(abc1234)` in the admin footer and 
 `dev` outside an image) and pushes the `:dev` tag to `giiibates/rct-manager` on Docker Hub by
 default (needs `docker login`; set `IMAGE=` to push elsewhere).
 
-The image installs `uv.lock`, including the private packages `gillbates-rct-protocol` and `gillbates-rct-history` from
-`Gill-Bates/python-libraries`. Every build, `docker/build.sh` included, needs a token with read
-access to that repository as the BuildKit secret `python_libraries_token`:
+The image installs `uv.lock`, except the private `gillbates-*` packages from
+`Gill-Bates/python-libraries`: it installs their compiled wheels, which are built beforehand and
+passed as the named build context `wheels`. Building the wheels needs a token with read access to that
+repository as the BuildKit secret `python_libraries_token`; `docker/build.sh` does both steps:
 
 ```sh
 export RELEASE_TOKEN=<token-with-read-access>
-docker build --secret id=python_libraries_token,env=RELEASE_TOKEN -f docker/Dockerfile .
+docker buildx build -f docker/Dockerfile.wheels --target export \
+  --secret id=python_libraries_token,env=RELEASE_TOKEN --output type=local,dest=wheels .
+docker build --build-context wheels=wheels -f docker/Dockerfile .
 ```
 
-The token never enters an image layer. In CI the secret is `RELEASE_TOKEN`; pull requests from
-forks have none, so their runs cannot install the package.
+The token never enters an image layer, and the image build needs none. In CI the wheels are built
+once per run and architecture and the same files are tested and shipped; the secret is
+`RELEASE_TOKEN`, and pull requests from forks have none, so their runs cannot build the wheels.

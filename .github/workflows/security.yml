@@ -88,6 +88,7 @@ jobs:
         # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: 'latest'
           image-ref: docker.io/giiibates/rct-manager@${{ matrix.digest }}
           scanners: 'vuln'
           trivyignores: '.trivyignore'

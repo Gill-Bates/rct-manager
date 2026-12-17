@@ -49,3 +49,5 @@ artifacts/
 .coverage.*
 htmlcov/
 coverage.xml
+# Locally built gillbates wheels (setup.conf)
+/wheels/

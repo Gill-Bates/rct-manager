@@ -9,6 +9,7 @@
 # Usage: docker/build.sh [extra buildx args...]
 # Set IMAGE=my.reg/repo to select another repository.
 # RELEASE_TOKEN must be a token with read access to Gill-Bates/python-libraries (BuildKit secret).
+# The gillbates-* wheels are built first from docker/Dockerfile.wheels, as the CI gate does.
 
 set -euo pipefail
 
@@ -51,11 +52,21 @@ if [ "${GIT_SHA}" = "unknown" ] || [ -z "${GIT_SHA}" ]; then
     exit 1
 fi
 
+WHEELS_DIR="$(mktemp -d)"
+trap 'rm -rf "${WHEELS_DIR}"' EXIT
+docker buildx build \
+    --platform linux/amd64 \
+    --pull \
+    --target export \
+    --secret id=python_libraries_token,env=RELEASE_TOKEN \
+    --output "type=local,dest=${WHEELS_DIR}" \
+    -f "${SCRIPT_DIR}/Dockerfile.wheels" \
+    "${REPO_ROOT}"
 docker buildx build \
     --platform linux/amd64 \
     --target runtime \
     --pull \
-    --secret id=python_libraries_token,env=RELEASE_TOKEN \
+    --build-context "wheels=${WHEELS_DIR}" \
     --build-arg APP_VERSION="${APP_VERSION}" \
     --build-arg GIT_SHA="${GIT_SHA}" \
     --build-arg BUILD_DATE="${BUILD_DATE}" \

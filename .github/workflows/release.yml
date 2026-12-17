@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
 # Tag-driven release: validates the tag against pyproject.toml, builds native
-# linux/amd64 and linux/arm64 images (no QEMU), smoke-tests each, scans with
+# linux/amd64 and linux/arm64 images (no QEMU) from the gillbates wheels the gate built and
+# tested in the same run, smoke-tests each, scans with
 # Trivy, assembles a multi-arch manifest on Docker Hub (giiibates/rct-manager)
 # and attests its provenance. Related: ci.yml (PR gate), docs-build.yml.
 # Supersedes the manual docker/build.sh path for tagged releases.
@@ -39,7 +40,7 @@ jobs:
     permissions:
       contents: read
     secrets:
-      # Read access to the private gillbates-* git dependencies.
+      # Read access to the private gillbates-* git dependencies (wheels job of the gate).
       RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
 
   meta:
@@ -292,14 +293,17 @@ jobs:
       # to test, build again to push) would only make the two artefacts
       # likely identical via cache and matching build-args, never provably
       # so; this way there is only one artefact.
-      # The private gillbates-* packages are read through the BuildKit secret
-      # python_libraries_token, never a build arg.
+      # The gillbates-* wheels are the ones the gate built and tested in this run for this
+      # architecture; the image installs them and never builds them.
+      - name: Download wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: ${{ runner.temp }}/wheels
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         with:
-          secret-envs: python_libraries_token=RELEASE_TOKEN
+          build-contexts: wheels=${{ runner.temp }}/wheels
           context: .
           file: docker/Dockerfile
           target: runtime
@@ -421,6 +425,7 @@ jobs:
         # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: 'latest'
           image-ref: '${{ env.IMAGE_NAME }}:${{ env.VERSION }}-${{ matrix.arch }}'
           format: 'json'
           output: 'trivy-${{ matrix.arch }}.json'
@@ -716,6 +721,7 @@ jobs:
         # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: 'latest'
           image-ref: '${{ env.IMAGE_NAME }}@${{ steps.digest.outputs.digest }}'
           format: 'cyclonedx'
           output: 'sbom.cdx.json'

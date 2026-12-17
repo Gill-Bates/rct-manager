@@ -408,6 +408,11 @@ wheels = [
 ]
 
 [[package]]
+name = "gillbates-logging"
+version = "0.14.2"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2#598d064f6decbe54ed4de9924411dc8ec63d2a81" }
+
+[[package]]
 name = "gillbates-rct-history"
 version = "0.4.1"
 source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.4.1#b0fdcf23589208a41d4090e92ffc7cd143877963" }
@@ -1156,6 +1161,7 @@ dependencies = [
     { name = "argon2-cffi" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "gillbates-logging" },
     { name = "gillbates-rct-history" },
     { name = "gillbates-rct-protocol" },
     { name = "jinja2" },
@@ -1188,6 +1194,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.139" },
+    { name = "gillbates-logging", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2" },
     { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.4.1" },
     { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },

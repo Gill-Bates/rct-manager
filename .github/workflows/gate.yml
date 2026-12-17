@@ -1,8 +1,8 @@
 # .github/workflows/gate.yml
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
-# Reusable: Ruff, pytest, Node unit tests, workflow lint, shellcheck, Dockerfile check and
-# manifest invariants. Called by ci.yml for every push/PR and by release.yml before a
+# Reusable: the one build of the gillbates-* wheels per architecture, Ruff, pytest, Node unit
+# tests, workflow lint, shellcheck, Dockerfile check and manifest invariants. Called by ci.yml for every push/PR and by release.yml before a
 # tag is allowed to publish, so a release can prove the exact commit it
 # builds passed this gate - not merely that the commit is reachable from
 # main, which says nothing about whether its own CI run passed or is still
@@ -14,7 +14,7 @@ on:
   workflow_call:
     secrets:
       # Read access to the private Gill-Bates/python-libraries repository
-      # (gillbates-* git dependencies in pyproject.toml).
+      # (gillbates-* git dependencies in pyproject.toml); only the wheels job uses it.
       RELEASE_TOKEN:
         required: true
 
@@ -22,8 +22,65 @@ permissions:
   contents: read
 
 jobs:
+  # The gillbates-* wheels are built here once per run and architecture, in the base image of the
+  # runtime image, and checked for compiled, stripped code. python installs them and release.yml
+  # builds its images from them, so the wheels that pass the tests are the wheels that ship.
+  # Native runners: a CI runner wheel is not valid for the Debian image, arm64 needs its own.
+  wheels:
+    name: Wheels (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+            platform: linux/arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Require the private-repository token
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: ': "${RELEASE_TOKEN:?Missing RELEASE_TOKEN secret (not available to pull requests from forks)}"'
+
+      # The token is a BuildKit secret, never an ARG or ENV. The target exports only the checked
+      # wheels, flat, into the directory uploaded below.
+      - name: Build and check the gillbates wheels
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.wheels
+          target: export
+          platforms: ${{ matrix.platform }}
+          pull: true
+          push: false
+          provenance: false
+          outputs: type=local,dest=${{ runner.temp }}/wheels
+          secrets: |
+            python_libraries_token=${{ secrets.RELEASE_TOKEN }}
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: ${{ runner.temp }}/wheels/
+          retention-days: 1
+          if-no-files-found: error
+
   python:
     name: Ruff + pytest
+    needs: wheels
     # Named image instead of ubuntu-latest, so two runs of one commit cannot
     # disagree about the OS during the runner-image migration.
     runs-on: ubuntu-latest
@@ -51,24 +108,33 @@ jobs:
         with:
           node-version: '24'
 
-      # The tests import app/, so runtime and dev dependencies come from uv.lock.
-      # --locked fails when uv.lock is stale against pyproject.toml. The gillbates-*
-      # packages are private git dependencies: the token reaches git only through a
-      # credential helper reading this step's environment, never a URL or a file.
+      # The wheels of this run's native amd64 leg, the same build the image takes; the other
+      # leg builds the arm64 set for the release.
+      - name: Download wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-amd64
+          path: ${{ runner.temp }}/wheels
+
+      # The tests import app/, so runtime and dev dependencies come from uv.lock. --locked fails
+      # when uv.lock is stale against pyproject.toml. The gillbates-* packages are skipped by uv
+      # and installed from the wheel artifact, so this job needs no git and no token.
       - name: Install dependencies
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          WHEELS_DIR: ${{ runner.temp }}/wheels
         run: |
           set -euo pipefail
-          : "${RELEASE_TOKEN:?Missing RELEASE_TOKEN secret (not available to pull requests from forks)}"
-          # The empty first helper resets any runner helper; the token helper is scoped to
-          # the python-libraries URL (useHttpPath makes git match the path, as in docker/Dockerfile).
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
-          export GIT_CONFIG_KEY_1=credential.https://github.com/Gill-Bates/python-libraries.git.helper
-          # shellcheck disable=SC2016 # expanded by git's helper shell at call time, not here
-          export GIT_CONFIG_VALUE_1='!f() { echo username=x-access-token; echo "password=${RELEASE_TOKEN}"; }; f'
-          export GIT_CONFIG_KEY_2=credential.useHttpPath GIT_CONFIG_VALUE_2=true
-          uv sync --locked --extra dev
+          skip=()
+          mods=()
+          for w in "$WHEELS_DIR"/gillbates_*.whl; do
+            n="$(basename "$w")"
+            skip+=(--no-install-package "$(printf '%s' "${n%%-*}" | tr _ -)")
+            mods+=("${n%%-*}")
+          done
+          (( ${#mods[@]} > 0 )) || { echo "no gillbates wheels in $WHEELS_DIR" >&2; exit 1; }
+          uv sync --locked --extra dev "${skip[@]}"
+          uv pip install --no-deps "$WHEELS_DIR"/gillbates_*.whl
+          uv run --no-sync python -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' "${mods[@]}"
 
       - name: Ruff
         run: uv run --no-sync ruff check --output-format=github .
@@ -129,6 +195,7 @@ jobs:
         # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: 'latest'
           scan-type: 'fs'
           scan-ref: '.'
           scanners: 'secret,misconfig'
