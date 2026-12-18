@@ -301,7 +301,7 @@ jobs:
           path: ${{ runner.temp }}/wheel-artifact
 
       # Nothing of the artifact is used before it is verified: exact file set, SHA-256 hashes, the
-      # locked packages at their locked versions, and the shared checker over the wheels.
+      # locked packages at their locked versions (the shared checker ran in the wheel build).
       - name: Verify wheel artifact
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/wheel-artifact

@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 REPO_URL = "https://github.com/Gill-Bates/rct-manager"
-COMMIT_VARIABLES = ("GITHUB_SHA",)
 
 
 def neutralize(text: str) -> str:
@@ -58,42 +56,12 @@ def write_outputs(values: dict[str, str]) -> None:
         print(line)
 
 
-def _git(script: Path, *args: str) -> str | None:
-    """Return git's answer for the script's directory, or None without git or a checkout."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(script.parent), *args],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except OSError, subprocess.SubprocessError:
-        return None
-    if result.returncode != 0:
-        return None
-    return result.stdout.strip() or None
-
-
-def _commit(script: Path) -> str:
-    commit = _git(script, "rev-parse", "HEAD")
-    if commit:
-        return commit
-    for name in COMMIT_VARIABLES:
-        if os.environ.get(name):
-            return f"{os.environ[name]} (from {name})"
-    return "unknown"
-
-
 def print_header(script: Path, description: str, author: str, help_url: str) -> None:
-    """Print the script header to stderr before the script parses its arguments.
-
-    It reads only git metadata and the commit variables in COMMIT_VARIABLES.
-    """
-    source = _git(script, "ls-files", "--full-name", "--", script.name) or "unknown"
+    """Print the script header to stderr before the script parses its arguments."""
+    commit = os.environ.get("GITHUB_SHA") or "unknown"
     log("info", f"Script: {script.name}")
     log("info", f"Description: {description}")
-    log("info", f"Version: {_commit(script)}")
-    log("info", f"Source: {source}")
+    log("info", f"Version: {commit}")
+    log("info", f"Source: {script.parent.name}/{script.name}")
     log("info", f"Author: {author}")
     log("info", f"Help: {help_url}")

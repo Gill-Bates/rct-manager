@@ -20,6 +20,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -51,9 +52,12 @@ class NotFoundError(ToolError):
 
 def docker(*args: str, timeout: int = DOCKER_TIMEOUT_SECONDS) -> str:
     """Run docker and return stdout; a failure is a ToolError with docker's message."""
+    executable = shutil.which("docker")
+    if executable is None:
+        raise ToolError("docker is not installed")
     try:
         result = subprocess.run(
-            ["docker", *args],
+            [executable, *args],
             capture_output=True,
             text=True,
             timeout=timeout,
