@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   # The gillbates-* wheels are built here once per run and architecture, in the base image of the
-  # runtime image, and checked for compiled, stripped code. python installs them and release.yml
+  # runtime image, from the commits in uv.lock, and checked for compiled, stripped code. The artifact
+  # holds wheels/, checker/ and SHA256SUMS beside them. python installs the wheels and release.yml
   # builds its images from them, so the wheels that pass the tests are the wheels that ship.
   # Native runners: a CI runner wheel is not valid for the Debian image, arm64 needs its own.
   wheels:
@@ -54,8 +55,8 @@ jobs:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: ': "${RELEASE_TOKEN:?Missing RELEASE_TOKEN secret (not available to pull requests from forks)}"'
 
-      # The token is a BuildKit secret, never an ARG or ENV. The target exports only the checked
-      # wheels, flat, into the directory uploaded below.
+      # The token is a BuildKit secret, never an ARG or ENV. The target exports only the checked and
+      # sealed artifact into the directory uploaded below.
       - name: Build and check the gillbates wheels
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -66,7 +67,7 @@ jobs:
           pull: true
           push: false
           provenance: false
-          outputs: type=local,dest=${{ runner.temp }}/wheels
+          outputs: type=local,dest=${{ runner.temp }}/wheel-artifact
           secrets: |
             python_libraries_token=${{ secrets.RELEASE_TOKEN }}
 
@@ -74,7 +75,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.arch }}
-          path: ${{ runner.temp }}/wheels/
+          path: ${{ runner.temp }}/wheel-artifact/
           retention-days: 1
           if-no-files-found: error
 
@@ -100,49 +101,50 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          # Same version as ARG UV_VERSION in docker/Dockerfile; uv.lock pins the packages.
-          version: '0.13.15'
+          # Same version as UV_IMAGE in docker/Dockerfile; uv.lock pins the packages.
+          version: '0.14.0'
+          enable-cache: false
 
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
 
-      # The wheels of this run's native amd64 leg, the same build the image takes; the other
+      # The artifact of this run's native amd64 leg, the same build the image takes; the other
       # leg builds the arm64 set for the release.
       - name: Download wheels
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-amd64
-          path: ${{ runner.temp }}/wheels
+          path: ${{ runner.temp }}/wheel-artifact
 
-      # The tests import app/, so runtime and dev dependencies come from uv.lock. --locked fails
-      # when uv.lock is stale against pyproject.toml. The gillbates-* packages are skipped by uv
-      # and installed from the wheel artifact, so this job needs no git and no token.
+      # Token-free: a lock that already satisfies pyproject.toml needs no git access, a stale one fails.
+      - name: uv.lock is current
+        run: uv lock --check
+
+      # The public dependencies, dev extra included, come from uv.lock with hashes, wheels only. The
+      # gillbates-* wheels are verified (locked set, versions, SHA256SUMS) and installed as files.
       - name: Install dependencies
         env:
-          WHEELS_DIR: ${{ runner.temp }}/wheels
+          ARTIFACT_DIR: ${{ runner.temp }}/wheel-artifact
         run: |
           set -euo pipefail
-          skip=()
-          mods=()
-          for w in "$WHEELS_DIR"/gillbates_*.whl; do
-            n="$(basename "$w")"
-            skip+=(--no-install-package "$(printf '%s' "${n%%-*}" | tr _ -)")
-            mods+=("${n%%-*}")
-          done
-          (( ${#mods[@]} > 0 )) || { echo "no gillbates wheels in $WHEELS_DIR" >&2; exit 1; }
-          uv sync --locked --extra dev "${skip[@]}"
-          uv pip install --no-deps "$WHEELS_DIR"/gillbates_*.whl
-          uv run --no-sync python -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' "${mods[@]}"
+          uv export --frozen --extra dev --no-emit-project --no-annotate --no-header \
+            | { grep -v '^gillbates-' || true; } > "$RUNNER_TEMP/requirements-ci.txt"
+          python tools/private_wheels.py --lock uv.lock verify "$ARTIFACT_DIR" > "$RUNNER_TEMP/private-wheels.txt"
+          mapfile -t private_wheels < "$RUNNER_TEMP/private-wheels.txt"
+          pip install --require-hashes --only-binary :all: --no-deps -r "$RUNNER_TEMP/requirements-ci.txt"
+          pip install --no-deps "${private_wheels[@]}"
+          pip check
+          python -c 'import importlib, pathlib, sys; [importlib.import_module(w.name.split("-")[0]) for w in pathlib.Path(sys.argv[1]).glob("gillbates_*.whl")]' "$ARTIFACT_DIR/wheels"
 
       - name: Ruff
-        run: uv run --no-sync ruff check --output-format=github .
+        run: ruff check --output-format=github .
 
       # No settings.env on purpose: the tests build their own settings.
       # xdist: one worker per runner core; the suite is isolated per test.
       - name: pytest
-        run: uv run --no-sync python -m pytest -q -n auto
+        run: python -m pytest -q -n auto
 
       - name: JavaScript unit tests
         run: node --test tests/js/*.test.js
@@ -157,11 +159,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.14'
-
       # actionlint only checks the run: blocks when shellcheck is on PATH; if a
       # runner image drops it, that check would silently disappear.
       - name: shellcheck is available
@@ -170,14 +167,23 @@ jobs:
           command -v shellcheck
           shellcheck --version
 
-      # actionlint-py wraps the actionlint binary; .github/actionlint.yaml is
-      # picked up automatically.
-      - name: actionlint
+      # Exact release plus its published sha256 keeps workflow lint repeatable; .github/actionlint.yaml
+      # is picked up automatically.
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install actionlint-py
-          actionlint
+          archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -version
+
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" -color'
 
   source-scan:
     name: Source tree scan
@@ -229,7 +235,10 @@ jobs:
       # without running a build step. Context is the repository root, as in
       # docker/build.sh.
       - name: Dockerfile check
-        run: docker build --check -f docker/Dockerfile .
+        run: |
+          set -euo pipefail
+          docker build --check -f docker/Dockerfile .
+          docker build --check -f docker/Dockerfile.wheels .
 
   manifest:
     name: pyproject.toml is the only manifest

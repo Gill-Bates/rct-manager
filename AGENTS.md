@@ -30,9 +30,16 @@ from hash-checked wheels in tests and the image.
 
 **Current implementation**
 
-`.github/workflows/ci.yml` and `.github/workflows/release.yml` call `gate.yml`. Its wheel
-job builds and checks private wheels in `docker/Dockerfile.wheels` with a BuildKit secret, and
-pytest uses `wheels-amd64`. Release builds consume the matching `wheels-<arch>`, check the
-installed tree, scan the loaded image and record its digest from the push. The wheel builder
-still reads the manifest tags, the handoff still needs a file hash list, and Trivy uses a moving
-scanner version and filtered reports.
+`.github/workflows/ci.yml` and `.github/workflows/release.yml` call `gate.yml`. Its wheel job builds the
+private wheels in `docker/Dockerfile.wheels` from the commits in `uv.lock` with a BuildKit secret. The
+artifact is `wheels/`, `checker/` (shared checker, pinned once as `SHARED_CHECKER_COMMIT`) and `SHA256SUMS`;
+every consumer runs `tools/private_wheels.py verify` before it uses anything, and the named build context
+`wheels` is only the `wheels/` directory. `tools/private_wheels.py` is identical in every repository: change it
+upstream, never here. Builder and runtime image share one Python base, pinned by digest (`ARG PYTHON_IMAGE`,
+kept equal by `tests/test_private_wheels.py`). Tests and the image install the public dependencies from
+`uv export --frozen` with `--require-hashes --only-binary :all:`; the private wheels follow as file paths in a
+separate `--no-deps` step, then `pip check`. uv is pinned (`0.14.0`): `astral-sh/setup-uv` in CI and a
+digest-pinned `ghcr.io/astral-sh/uv` stage in `docker/Dockerfile` that never reaches the runtime image. The gate
+runs `uv lock --check`. The release build records the local image ID right after the build; the smoke test, the
+shared `tree` check and `private_wheels.py imports` use it. Still open: the publish step, Trivy and the
+attestation follow the older flow (tag-based push, moving scanner version, filtered reports).

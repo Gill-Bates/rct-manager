@@ -4,8 +4,9 @@ The packages `gillbates-rct-protocol` and `gillbates-rct-history` come from the 
 `Gill-Bates/python-libraries` and are pinned by git tag in `pyproject.toml`; `uv.lock` pins the rest.
 Installing needs `git`, [uv](https://docs.astral.sh/uv/) and a token with read access to that
 repository (`RELEASE_TOKEN` in CI, BuildKit secret `python_libraries_token` when building the wheels).
-CI builds the compiled wheels once per run and architecture (`docker/Dockerfile.wheels`); the test
-job and the release image install those same wheels, so what is tested is what ships.
+CI builds the compiled wheels once per run and architecture (`docker/Dockerfile.wheels`) from the commits
+in `uv.lock`; the artifact holds `wheels/`, `checker/` and `SHA256SUMS`. The test job and the release image
+verify it with `tools/private_wheels.py verify` and install those same wheels, so what is tested is what ships.
 Locally, store git credentials once, for example with `gh auth setup-git`.
 
 ```sh
@@ -14,7 +15,7 @@ source .venv/bin/activate
 ```
 
 After a change to the dependencies in `pyproject.toml`, run `uv lock`; CI fails on a stale
-`uv.lock` (`uv sync --locked`). Never edit the lock by hand.
+`uv.lock` (`uv lock --check`). Never edit the lock by hand.
 
 ## Checks
 
@@ -63,7 +64,7 @@ mkdocs build -f docs/mkdocs.yml --strict -d /tmp/rct-site
 
 | Workflow | Purpose |
 | --- | --- |
-| `.github/workflows/ci.yml` | calls `gate.yml`: the `gillbates-*` wheels (built once per architecture, secret `RELEASE_TOKEN`), then ruff and pytest (installed with `uv sync --locked`, the private packages from those wheels), actionlint, shellcheck, `docker build --check`, manifest checks |
+| `.github/workflows/ci.yml` | calls `gate.yml`: the `gillbates-*` wheels (built once per architecture, secret `RELEASE_TOKEN`), then ruff and pytest (public dependencies from the hashed `uv export` of `uv.lock`, wheels only; the private packages from the verified wheel artifact), actionlint, shellcheck, `docker build --check`, manifest checks |
 | `.github/workflows/security.yml` | weekly Trivy rescan of the published `giiibates/rct-manager:latest` image, per platform, read-only |
 | `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan, deploy to GitHub Pages from `main` |
 | `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images from the wheels the gate built and tested in the same run, smoke-tests and scans each, publishes a multi-arch manifest to Docker Hub (`giiibates/rct-manager`) with an SBOM and provenance attestation, and creates the GitHub Release |

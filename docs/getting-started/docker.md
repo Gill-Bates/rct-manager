@@ -107,14 +107,15 @@ default (needs `docker login`; set `IMAGE=` to push elsewhere).
 
 The image installs `uv.lock`, except the private `gillbates-*` packages from
 `Gill-Bates/python-libraries`: it installs their compiled wheels, which are built beforehand and
-passed as the named build context `wheels`. Building the wheels needs a token with read access to that
+passed as the named build context `wheels` (the `wheels/` directory of the verified artifact). Building the wheels needs a token with read access to that
 repository as the BuildKit secret `python_libraries_token`; `docker/build.sh` does both steps:
 
 ```sh
 export RELEASE_TOKEN=<token-with-read-access>
 docker buildx build -f docker/Dockerfile.wheels --target export \
-  --secret id=python_libraries_token,env=RELEASE_TOKEN --output type=local,dest=wheels .
-docker build --build-context wheels=wheels -f docker/Dockerfile .
+  --secret id=python_libraries_token,env=RELEASE_TOKEN --output type=local,dest=wheel-artifact .
+python3 tools/private_wheels.py verify wheel-artifact >/dev/null
+docker build --build-context wheels=wheel-artifact/wheels -f docker/Dockerfile .
 ```
 
 The token never enters an image layer, and the image build needs none. In CI the wheels are built
