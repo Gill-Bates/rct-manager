@@ -1,50 +1,50 @@
 # syntax=docker/dockerfile:1
 
-# Keep the same Python minor version in the build and runtime stages.
-ARG PYTHON_IMAGE=python:3.14-slim
+# Builder (docker/Dockerfile.wheels) and runtime share one Python base digest; the contract tests keep them equal.
+ARG PYTHON_IMAGE=python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f
 
-# --- Private packages: the checked stripped gillbates-* wheels, built once per run and architecture ---
-# Supplied as the named build context `wheels` (--build-context wheels=<dir>), produced from
-# docker/Dockerfile.wheels. The empty default keeps `docker build --check` working without it.
+# The tested gillbates-* wheels arrive as the named context `wheels` (the wheels/ directory of the
+# verified artifact); this empty stage only keeps the file parseable without it.
 FROM scratch AS wheels
 
+# uv only exports the locked public requirements here; it never reaches the runtime image.
+FROM ${UV_IMAGE} AS uv
+FROM ${PYTHON_IMAGE} AS requirements
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY --from=uv /uv /usr/local/bin/uv
+RUN --mount=type=bind,source=pyproject.toml,target=/src/pyproject.toml \
+    --mount=type=bind,source=uv.lock,target=/src/uv.lock \
+    cd /src \
+    && uv export --frozen --no-dev --no-emit-project --no-annotate --no-header | { grep -v '^gillbates-' || true; } > /requirements.txt \
+    && test -s /requirements.txt
+
 # --- Build stage: virtual environment with the runtime dependencies ---------
+# Public packages install from the hashed export of uv.lock (wheels only); the gillbates-* packages
+# are the stripped wheels the gate verified, checked against uv.lock. No git, compiler, token or uv here.
 FROM ${PYTHON_IMAGE} AS build
 SHELL ["/bin/sh", "-eu", "-c"]
-ENV PIP_DISABLE_PIP_VERSION_CHECK=1
-WORKDIR /src
-
-# uv.lock is the dependency manifest and pins every package, so the image installs
-# what CI tested; only the runtime dependencies are installed (no extras, no project).
-# The gillbates-* packages arrive as the checked stripped wheels of the wheels context;
-# --no-install-package keeps uv from refetching them by git tag, so this stage needs no git or token.
-ARG UV_VERSION=0.13.15
-ENV UV_LINK_MODE=copy \
-    UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/opt/venv
-COPY pyproject.toml uv.lock ./
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+RUN python -m venv --without-pip /opt/venv
 RUN --mount=type=bind,from=wheels,target=/tmp/libs-wheels \
-    apt-get update \
-    && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends build-essential ca-certificates \
-    && pip install --no-cache-dir "uv==${UV_VERSION}" \
-    && skip="" && mods="" \
-    && for w in /tmp/libs-wheels/gillbates_*.whl; do \
-         n="$(basename "$w")"; skip="$skip --no-install-package $(printf '%s' "${n%%-*}" | tr _ -)"; mods="$mods ${n%%-*}"; \
-       done \
-    && test -n "$mods" \
-    && uv sync --locked --no-install-project --no-cache $skip \
-    && uv pip install --python /opt/venv/bin/python --no-cache --no-deps /tmp/libs-wheels/gillbates_*.whl \
-    && /opt/venv/bin/python -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' $mods \
-    && find /opt/venv -type d -name __pycache__ -path "*/gillbates_*" -prune -exec rm -rf {} + \
-    && find /opt/venv -path "*/gillbates_*.dist-info/uv_cache.json" -delete \
-    && rm -rf /var/lib/apt/lists/*
+    --mount=type=bind,from=requirements,source=/requirements.txt,target=/tmp/requirements.txt \
+    --mount=type=bind,source=tools/private_wheels.py,target=/tmp/private_wheels.py \
+    --mount=type=bind,source=uv.lock,target=/tmp/uv.lock \
+    pip --python /opt/venv/bin/python install --require-hashes --only-binary :all: --no-deps -r /tmp/requirements.txt \
+    && python /tmp/private_wheels.py --lock /tmp/uv.lock wheels /tmp/libs-wheels > /tmp/wheel-paths \
+    && xargs -a /tmp/wheel-paths pip --python /opt/venv/bin/python install --no-deps \
+    && rm -f /tmp/wheel-paths \
+    && pip --python /opt/venv/bin/python check \
+    && /opt/venv/bin/python -c 'import importlib, pathlib; [importlib.import_module(w.name.split("-")[0]) for w in pathlib.Path("/tmp/libs-wheels").glob("gillbates_*.whl")]' \
+    && find /opt/venv -type d -name __pycache__ -path "*/gillbates_*" -prune -exec rm -rf {} +
 
 # --- Runtime stage -----------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime
 SHELL ["/bin/sh", "-eu", "-c"]
 
-ENV PYTHONUNBUFFERED=1 \
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     RCT_API_CONTAINER=1 \
     PATH=/opt/venv/bin:$PATH

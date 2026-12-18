@@ -9,7 +9,7 @@
 # Usage: docker/build.sh [extra buildx args...]
 # Set IMAGE=my.reg/repo to select another repository.
 # RELEASE_TOKEN must be a token with read access to Gill-Bates/python-libraries (BuildKit secret).
-# The gillbates-* wheels are built first from docker/Dockerfile.wheels, as the CI gate does.
+# The gillbates-* wheels are built first from docker/Dockerfile.wheels and verified, as the CI gate does.
 
 set -euo pipefail
 
@@ -52,21 +52,22 @@ if [ "${GIT_SHA}" = "unknown" ] || [ -z "${GIT_SHA}" ]; then
     exit 1
 fi
 
-WHEELS_DIR="$(mktemp -d)"
-trap 'rm -rf "${WHEELS_DIR}"' EXIT
+ARTIFACT_DIR="$(mktemp -d)"
+trap 'rm -rf "${ARTIFACT_DIR}"' EXIT
 docker buildx build \
     --platform linux/amd64 \
     --pull \
     --target export \
     --secret id=python_libraries_token,env=RELEASE_TOKEN \
-    --output "type=local,dest=${WHEELS_DIR}" \
+    --output "type=local,dest=${ARTIFACT_DIR}" \
     -f "${SCRIPT_DIR}/Dockerfile.wheels" \
     "${REPO_ROOT}"
+python3 "${REPO_ROOT}/tools/private_wheels.py" --lock "${REPO_ROOT}/uv.lock" verify "${ARTIFACT_DIR}" >/dev/null
 docker buildx build \
     --platform linux/amd64 \
     --target runtime \
     --pull \
-    --build-context "wheels=${WHEELS_DIR}" \
+    --build-context "wheels=${ARTIFACT_DIR}/wheels" \
     --build-arg APP_VERSION="${APP_VERSION}" \
     --build-arg GIT_SHA="${GIT_SHA}" \
     --build-arg BUILD_DATE="${BUILD_DATE}" \
