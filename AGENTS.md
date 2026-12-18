@@ -41,5 +41,11 @@ kept equal by `tests/test_private_wheels.py`). Tests and the image install the p
 separate `--no-deps` step, then `pip check`. uv is pinned (`0.14.0`): `astral-sh/setup-uv` in CI and a
 digest-pinned `ghcr.io/astral-sh/uv` stage in `docker/Dockerfile` that never reaches the runtime image. The gate
 runs `uv lock --check`. The release build records the local image ID right after the build; the smoke test, the
-shared `tree` check and `private_wheels.py imports` use it. Still open: the publish step, Trivy and the
-attestation follow the older flow (tag-based push, moving scanner version, filtered reports).
+shared `tree` check, `private_wheels.py imports` and Trivy use it. `tools/release_publish.py` re-checks that the tag
+still names that ID directly before the push, takes the one digest the push reports, builds the index only from
+the digest files and the expected platforms, and returns the index digest that `release.yml` attests (the `attest`
+job alone holds the attestation scopes). Trivy always runs the complete report first (SHA-pinned
+`aquasecurity/trivy-action`, no `version` input, `TRIVY_IGNOREFILE: /dev/null`); `tools/trivy_report.py` derives the
+verdict with `.trivyignore` (every entry needs `exp:YYYY-MM-DD`) and binds the image report to the scanned reference.
+The source scan uses the CLI from `tools/install_trivy.py` (checksum-verified release). `security.yml` rescans the
+published platform digests resolved by `release_publish.py resolve`.

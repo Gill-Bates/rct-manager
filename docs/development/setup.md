@@ -64,10 +64,10 @@ mkdocs build -f docs/mkdocs.yml --strict -d /tmp/rct-site
 
 | Workflow | Purpose |
 | --- | --- |
-| `.github/workflows/ci.yml` | calls `gate.yml`: the `gillbates-*` wheels (built once per architecture, secret `RELEASE_TOKEN`), then ruff and pytest (public dependencies from the hashed `uv export` of `uv.lock`, wheels only; the private packages from the verified wheel artifact), actionlint, shellcheck, `docker build --check`, manifest checks |
-| `.github/workflows/security.yml` | weekly Trivy rescan of the published `giiibates/rct-manager:latest` image, per platform, read-only |
-| `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan, deploy to GitHub Pages from `main` |
-| `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images from the wheels the gate built and tested in the same run, smoke-tests and scans each, publishes a multi-arch manifest to Docker Hub (`giiibates/rct-manager`) with an SBOM and provenance attestation, and creates the GitHub Release |
+| `.github/workflows/ci.yml` | calls `gate.yml`: the `gillbates-*` wheels (built once per architecture, secret `RELEASE_TOKEN`), then ruff and pytest (public dependencies from the hashed `uv export` of `uv.lock`, wheels only; the private packages from the verified wheel artifact), actionlint, shellcheck, `docker build --check`, manifest checks, source scan (Trivy CLI from `tools/install_trivy.py`: secrets and misconfiguration, verdict from `tools/trivy_report.py`) |
+| `.github/workflows/security.yml` | weekly Trivy rescan of the published `giiibates/rct-manager:latest` image by platform digest (each expected platform exactly once), complete report and verdict from `tools/trivy_report.py`, read-only |
+| `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan (complete report, verdict from `tools/trivy_report.py`), deploy to GitHub Pages from `main` |
+| `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images from the wheels the gate built and tested in the same run, smoke-tests and scans each by image ID, pushes it only while the tag still names that ID, builds the multi-arch index from the push digests on Docker Hub (`giiibates/rct-manager`), attests the index digest (own job), adds an SBOM and creates the GitHub Release with the scan verdicts |
 
 Push a tag `v<version>` matching `[project].version` in `pyproject.toml` to trigger a release;
 `docker/build.sh` stays the separate manual path for a local build or a push to a private

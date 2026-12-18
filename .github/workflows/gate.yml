@@ -195,21 +195,56 @@ jobs:
         with:
           persist-credentials: false
 
-      # Complements the image CVE scan in release.yml: committed secrets and
-      # Dockerfile/workflow misconfiguration are invisible to it.
+      # Complements the image CVE scan in release.yml: committed secrets and Dockerfile/workflow
+      # misconfiguration are invisible to it. Trivy runs as the CLI, not the action, because the
+      # gate has to read the scanner log. The archive is verified against the SHA-256 its publisher
+      # lists in trivy_0.70.0_checksums.txt; version and checksum equal the trivy-action default.
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: '0.70.0'
+          TRIVY_SHA256: 8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9
+        run: |
+          set -euo pipefail
+          python3 tools/install_trivy.py --version "$TRIVY_VERSION" --sha256 "$TRIVY_SHA256" \
+            --dest "$RUNNER_TEMP/trivy-bin"
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+
+      # Exit 0 even with findings: the verdict comes from the report in the next step, and a
+      # scanner error still fails this step. Skipped paths are tooling and build output only.
       - name: Trivy source scan
-        # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Trivy loads ./.trivyignore by default; the report must stay complete.
+          TRIVY_IGNOREFILE: /dev/null
+        run: |
+          set -euo pipefail
+          trivy fs --scanners secret,misconfig \
+            --skip-dirs .git,.venv,venv,__pycache__,site,.pytest_cache,.ruff_cache \
+            --timeout 5m \
+            --skip-version-check --exit-code 0 \
+            --format json --output "$RUNNER_TEMP/trivy-source.json" . \
+            2>&1 | tee "$RUNNER_TEMP/trivy-source.log"
+
+      # Fails on findings, on a report without a config result (misconfig did not run), on a
+      # missing or empty scan input, and on scanner log lines that mean a scan on nothing or on
+      # embedded rules. A clean secret scan has no result class, so the log proves it ran.
+      - name: Evaluate source scan report
+        run: |
+          set -euo pipefail
+          python3 tools/trivy_report.py status "$RUNNER_TEMP/trivy-source.json" \
+            --expect-class config --expect-class secret --input . \
+            --ignorefile .trivyignore \
+            --log-file "$RUNNER_TEMP/trivy-source.log" --fail-on-findings \
+            --summary-title "Trivy (source)" --list 20 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Trivy report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          version: 'latest'
-          scan-type: 'fs'
-          scan-ref: '.'
-          scanners: 'secret,misconfig'
-          trivyignores: '.trivyignore'
-          format: 'table'
-          exit-code: '1'
-          severity: 'CRITICAL,HIGH'
-          timeout: '5m'
+          name: trivy-source-report
+          path: ${{ runner.temp }}/trivy-source.json
+          retention-days: 30
+          if-no-files-found: warn
 
   container:
     name: Dockerfile + build script

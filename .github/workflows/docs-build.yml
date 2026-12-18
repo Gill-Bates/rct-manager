@@ -17,6 +17,8 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - 'pyproject.toml'
+      - 'tools/trivy_report.py'
+      - '.trivyignore'
       - '.github/workflows/docs-build.yml'
   pull_request:
     branches:
@@ -25,6 +27,8 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - 'pyproject.toml'
+      - 'tools/trivy_report.py'
+      - '.trivyignore'
       - '.github/workflows/docs-build.yml'
   workflow_dispatch:
   schedule:
@@ -82,18 +86,42 @@ jobs:
       # not part of this pipeline. The file name must contain "requirement" or
       # Trivy's pip analyzer skips it.
       - name: Trivy scan docs dependencies
+        id: trivy
+        # Pinned to an immutable commit SHA, see GHSA-69fq-xp46-6x23.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Trivy loads ./.trivyignore by default; the report must stay complete.
+          TRIVY_IGNOREFILE: /dev/null
         with:
-          version: 'latest'
+          cache: 'true'
           scan-type: 'fs'
           scan-ref: 'docs-requirements-frozen.txt'
           scanners: 'vuln'
-          trivyignores: '.trivyignore'
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL,HIGH'
+          format: 'json'
+          output: '${{ runner.temp }}/trivy-docs.json'
+          # Lists every package, so a clean scan still proves it read the frozen file.
+          list-all-pkgs: true
           timeout: '5m'
+
+      # Complete report first; this step derives the verdict and proves the report names the
+      # frozen file with packages: a green scan of nothing is a failure.
+      - name: Evaluate Trivy report
+        if: ${{ !cancelled() && steps.trivy.conclusion != 'skipped' }}
+        run: |
+          set -euo pipefail
+          python3 tools/trivy_report.py status "$RUNNER_TEMP/trivy-docs.json" \
+            --expect-class lang-pkgs --expect-target docs-requirements-frozen.txt \
+            --ignorefile .trivyignore --fail-on-findings \
+            --summary-title "Trivy (docs dependencies)" --list 20 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Trivy report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-docs-report
+          path: ${{ runner.temp }}/trivy-docs.json
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Build documentation
         run: mkdocs build -f docs/mkdocs.yml --strict

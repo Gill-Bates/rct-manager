@@ -1,10 +1,10 @@
 # .github/workflows/security.yml
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
-# Weekly rescan of the already published image. release.yml scans only at
-# release time, so a CVE disclosed later would go unnoticed in `latest`. The
-# workflow is read-only: no registry login, no push, no tag. A red run means
-# a new release is needed. Related: release.yml, gate.yml.
+# Weekly rescan of the already published image, by platform digest. release.yml scans only at
+# release time, so a CVE disclosed later would go unnoticed in `latest`. The workflow is
+# read-only: no registry login, no push, no tag. A red run means a new release is needed.
+# Related: release.yml, gate.yml.
 
 name: Security rescan
 
@@ -22,8 +22,8 @@ concurrency:
 
 env:
   IMAGE_NAME: giiibates/rct-manager
-  # Must match the platforms built in release.yml.
-  EXPECTED_ARCHS: 'amd64 arm64'
+  # Must equal the platforms of the release matrix; the index may not lose or gain one.
+  EXPECTED_PLATFORMS: 'linux/amd64 linux/arm64'
 
 jobs:
   resolve:
@@ -32,38 +32,30 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
+      index_digest: ${{ steps.resolve.outputs.index_digest }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Reads latest back into its index and per-platform digests. Fails when the tag does not
+      # resolve or its platform list differs from EXPECTED_PLATFORMS, so a missing or duplicated
+      # platform is a failure and not a shorter scan.
       - name: Resolve per-platform digests of latest
         id: resolve
         run: |
           set -euo pipefail
-          index_digest="$(docker buildx imagetools inspect "${IMAGE_NAME}:latest" --format '{{.Manifest.Digest}}')"
-          case "$index_digest" in
-            sha256:*) ;;
-            *) echo "::error::Unexpected index digest: ${index_digest}"; exit 1 ;;
-          esac
-          docker buildx imagetools inspect --raw "${IMAGE_NAME}@${index_digest}" > index.json
-
-          # Attestation entries (unknown/unknown) drop out of the selection. A
-          # missing platform is an error, never a silently shorter matrix.
-          entries='[]'
-          for arch in ${EXPECTED_ARCHS}; do
-            digest="$(jq -r --arg a "$arch" \
-              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest][0] // empty' \
-              index.json)"
-            case "$digest" in
-              sha256:*) ;;
-              *) echo "::error::No linux/${arch} manifest in ${IMAGE_NAME}@${index_digest}"; exit 1 ;;
-            esac
-            entries="$(jq -c --arg a "$arch" --arg d "$digest" '. + [{arch: $a, digest: $d}]' <<< "$entries")"
-          done
-
-          echo "matrix=$(jq -nc --argjson e "$entries" '{include: $e}')" >> "$GITHUB_OUTPUT"
+          python3 tools/release_publish.py resolve --image "$IMAGE_NAME" \
+            --version latest --platforms "$EXPECTED_PLATFORMS" | tee resolved.txt
           {
             echo "### Published image"
             echo
-            echo "\`${IMAGE_NAME}:latest\` -> \`${index_digest}\`"
-            jq -r '.[] | "- `\(.arch)`: `\(.digest)`"' <<< "$entries"
+            grep '^index_digest=' resolved.txt | sed "s/^index_digest=/\`${IMAGE_NAME}:latest\` -> /"
           } >> "$GITHUB_STEP_SUMMARY"
 
   scan:
@@ -75,49 +67,48 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
-      # Only for .trivyignore.
+      # Only for .trivyignore and the tools.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Secrets and misconfiguration are owned by the source scan in gate.yml;
-      # this gate only looks at known vulnerabilities in the shipped image.
+      # Same policy as the release gate: complete report first, the verdict from
+      # tools/trivy_report.py; the platform child is addressed by digest. Secrets and
+      # misconfiguration are owned by the source scan in gate.yml.
       - name: Trivy image scan
         id: trivy
         # Pinned to an immutable commit SHA, not a mutable ref (GHSA-69fq-xp46-6x23).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Trivy loads ./.trivyignore by default; the report must stay complete.
+          TRIVY_IGNOREFILE: /dev/null
         with:
-          version: 'latest'
+          cache: 'true'
           image-ref: docker.io/giiibates/rct-manager@${{ matrix.digest }}
-          scanners: 'vuln'
-          trivyignores: '.trivyignore'
           format: 'json'
           output: trivy-${{ matrix.arch }}.json
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL,HIGH'
+          # Lists every package, so a clean scan still proves which targets it covered.
+          list-all-pkgs: true
+          scanners: 'vuln'
+          vuln-type: 'os,library'
           timeout: '10m'
 
-      - name: Scan summary
+      # Scanner failure (no valid report, no OS and Python package results, or a report for
+      # another reference) and blocking findings both fail; an unreadable report never passes
+      # as "0 findings".
+      - name: Evaluate Trivy report
         if: ${{ !cancelled() && steps.trivy.conclusion != 'skipped' }}
         env:
           ARCH: ${{ matrix.arch }}
           DIGEST: ${{ matrix.digest }}
         run: |
           set -euo pipefail
-          report="trivy-${ARCH}.json"
-          if [ ! -s "$report" ]; then
-            echo "### Rescan ${ARCH}: scanner error (no result file)" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          critical="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$report")"
-          high="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "$report")"
-          {
-            echo "### Rescan ${ARCH}"
-            echo
-            echo "\`${DIGEST}\`: CRITICAL ${critical}, HIGH ${high} (fixable, after .trivyignore)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/trivy_report.py status "trivy-${ARCH}.json" \
+            --expect-class os-pkgs --expect-class lang-pkgs \
+            --expect-artifact "docker.io/${IMAGE_NAME}@${DIGEST}" \
+            --ignorefile .trivyignore --fail-on-findings \
+            --summary-title "Rescan ${ARCH} (${DIGEST})" --list 20 >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload findings
         if: ${{ !cancelled() }}

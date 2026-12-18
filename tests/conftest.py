@@ -7,12 +7,19 @@
 """Shared test doubles."""
 
 import asyncio
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from app.config import _REMOVED_ENV_NAMES, Settings
+
+# The CI tools import each other as top-level modules, as they do when CI runs them by path.
+_TOOLS_DIR = str(Path(__file__).resolve().parents[1] / "tools")
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
 
 @pytest.fixture(scope="session", autouse=True)
