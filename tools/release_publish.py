@@ -56,7 +56,7 @@ def docker(*args: str, timeout: int = DOCKER_TIMEOUT_SECONDS) -> str:
     if executable is None:
         raise ToolError("docker is not installed")
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - Docker arguments are validated and no shell is used.
             [executable, *args],
             capture_output=True,
             text=True,
@@ -322,6 +322,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if platform.system() != "Linux":
             raise ToolError("this script needs a Linux runner with docker")
+        ref = getattr(args, "ref", None)
+        if ref is not None:
+            repository, separator, tag = ref.partition(":")
+            if (
+                not separator
+                or not REPO_RE.fullmatch(repository)
+                or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag)
+            ):
+                raise ToolError(f"'{ref}' is not a tagged Docker Hub repository name")
         image = getattr(args, "image", None)
         if image is not None and not REPO_RE.match(image):
             raise ToolError(f"'{image}' is not a Docker Hub repository name")

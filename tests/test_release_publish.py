@@ -80,6 +80,12 @@ def test_platforms_ignore_attestation_entries():
     assert rp.platforms_of(INDEX) == ["linux/amd64", "linux/arm64"]
 
 
+@pytest.mark.parametrize("ref", ["--all", "-x/r:1", "o/r:-tag", "o/r:1:extra", "o/r"])
+def test_image_reference_rejects_options_and_malformed_tags(ref, monkeypatch):
+    monkeypatch.setattr(rp, "docker", lambda *args, **kwargs: pytest.fail("invalid ref reached Docker"))
+    assert rp.main(["image-id", f"--ref={ref}"]) == 1
+
+
 def test_missing_platform_fails():
     entries = rp.matrix_entries(MATRIX)
     rp.require_platforms(INDEX, entries)
