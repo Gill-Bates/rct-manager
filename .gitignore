@@ -51,3 +51,14 @@ htmlcov/
 coverage.xml
 # Locally built gillbates wheels (setup.conf)
 /wheels/
+
+# Build and release artifacts: wheels, checksums, image digests and scan reports
+*.whl
+SHA256SUMS
+/wheel-artifact/
+/digests/
+/trivy-*.json
+/trivy-*.status
+/trivy-*.log
+*.tar
+BUILD_INFO
