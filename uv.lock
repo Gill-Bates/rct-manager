@@ -419,8 +419,8 @@ source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirector
 
 [[package]]
 name = "gillbates-rct-protocol"
-version = "0.5.1"
-source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.1#b0fdcf23589208a41d4090e92ffc7cd143877963" }
+version = "0.5.2"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.2#836d502efea220453f13d5ea1091bb138ff9a9cf" }
 dependencies = [
     { name = "pydantic" },
 ]
@@ -1196,7 +1196,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.139" },
     { name = "gillbates-logging", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2" },
     { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.4.1" },
-    { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.1" },
+    { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.2" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.156" },
     { name = "jinja2", specifier = ">=3.1.6" },

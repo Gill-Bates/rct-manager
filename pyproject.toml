@@ -16,7 +16,7 @@ dependencies = [
     "fastapi>=0.139",
     "gillbates-logging @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-logging-v0.14.2#subdirectory=packages/logging",
     "gillbates-rct-history @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-history-v0.4.1#subdirectory=packages/rct-history",
-    "gillbates-rct-protocol @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-protocol-v0.5.1#subdirectory=packages/rct-protocol",
+    "gillbates-rct-protocol @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-protocol-v0.5.2#subdirectory=packages/rct-protocol",
     "jinja2>=3.1.6",
     "markdown==3.11.4",
     "nh3==0.3.8",
