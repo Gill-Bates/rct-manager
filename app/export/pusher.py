@@ -7,8 +7,6 @@
 """Periodic push of the Prometheus samples as line protocol; failures never reach the API."""
 
 import asyncio
-import base64
-import json
 import logging
 import ssl
 import urllib.error
@@ -16,10 +14,21 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
+import httpx2
+from gillbates_questdb_client import (
+    QuestDBConfig,
+    QuestDBError,
+    QuestDBQueryError,
+    QuestDBWriteError,
+    RaisingQuestDBClient,
+    format_exception,
+    is_permanent_failure,
+)
+
 from app.clock import Clock
 from app.config import DbType, Settings
 from app.export.lineprotocol import batches, build_lines
-from app.export.questdb_admin import EXEC_PATH, QuestDbProvisioner, exec_target
+from app.export.questdb_admin import MAX_STATEMENT_BYTES, QuestDbProvisioner
 from app.observability.exporter import MetricsExporter
 from app.observability.stats import ServiceCounters
 
@@ -31,7 +40,7 @@ MAX_BACKOFF_SECONDS = 300.0
 # regresses to invalid or stops refreshing is noticed while the shortened raw TTL is still active.
 PROVISION_RECHECK_SECONDS = 300.0
 _BODY_LIMIT = 300
-_RESPONSE_LIMIT = 1_048_576  # bounded read of QuestDB /exec JSON replies
+_RESPONSE_LIMIT = 1_048_576  # bounded read of InfluxDB replies and QuestDB /exec JSON replies
 
 
 def _backoff(interval: float, failures: int) -> float:
@@ -51,7 +60,6 @@ class Target:
     write_path: str
     headers: dict[str, str]
     verify_tls: bool
-    exec_path: str | None = None  # QuestDB SQL endpoint
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Target:
@@ -78,17 +86,7 @@ class Target:
                 {"Authorization": f"Token {token}"},
                 settings.influxdb_verify_tls,
             )
-        headers: dict[str, str] = {}
-        if settings.questdb_username and settings.questdb_password:
-            raw = f"{settings.questdb_username}:{settings.questdb_password.get_secret_value()}".encode()
-            headers["Authorization"] = "Basic " + base64.b64encode(raw).decode()
-        return cls(
-            endpoint.base_url,
-            "/write",
-            headers,
-            settings.questdb_verify_tls,
-            exec_path=EXEC_PATH,
-        )
+        raise ValueError("Target describes InfluxDB v2 only; QuestDB uses RaisingQuestDBClient")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -138,15 +136,38 @@ def write(target: Target, body: str) -> None:
     _request(target, target.write_path, body.encode("utf-8"))
 
 
-def questdb_exec(target: Target, sql: str) -> dict:
-    raw = _request(target, exec_target(sql, target.exec_path or EXEC_PATH), None)
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        raise PushError("QuestDB returned an invalid SQL response") from None
-    if isinstance(data, dict) and data.get("error"):
-        raise PushError(f"QuestDB rejected SQL: {data['error']}", retryable=False)
-    return data if isinstance(data, dict) else {}
+def to_push_error(exc: QuestDBError | httpx2.HTTPError) -> PushError:
+    """Map a questdb client failure onto the exporter's retry decision.
+
+    Only what a later attempt can fix is retryable: transport errors, HTTP 408, 429 and 5xx.
+    Rejected SQL, size limits, credentials and other 4xx do not change on repetition, and neither
+    does a redirect, which the client never follows and which points at a misconfigured endpoint.
+    """
+    if isinstance(exc, QuestDBWriteError):
+        retryable = exc.status_code == 408 or exc.transient
+    elif isinstance(exc, httpx2.HTTPStatusError):
+        status = exc.response.status_code
+        retryable = status in (408, 429) or status >= 500
+    else:
+        retryable = not (is_permanent_failure(exc) or isinstance(exc, QuestDBQueryError))
+    return PushError(format_exception(exc), retryable=retryable)
+
+
+def questdb_client(settings: Settings) -> RaisingQuestDBClient:
+    endpoint = settings.export_endpoint()
+    if endpoint is None:
+        raise ValueError("export is disabled")
+    password = settings.questdb_password.get_secret_value() if settings.questdb_password else ""
+    config = QuestDBConfig(
+        host=endpoint.host,
+        port=endpoint.port,
+        https=endpoint.tls,
+        username=settings.questdb_username or "",
+        password=password,
+        verify_certificate=settings.questdb_verify_tls,
+        timeout=HTTP_TIMEOUT_SECONDS,
+    )
+    return RaisingQuestDBClient(config, max_statement_bytes=MAX_STATEMENT_BYTES, max_response_bytes=_RESPONSE_LIMIT)
 
 
 class PushExporter:
@@ -161,7 +182,8 @@ class PushExporter:
         self._exporter = exporter
         self._stats = stats
         self._clock = clock
-        self._target = Target.from_settings(settings)
+        self._target: Target | None = None
+        self._client: RaisingQuestDBClient | None = None
         self._failures = 0
         self._tables_ready = False
         self._provisioned_columns: frozenset[str] | None = None
@@ -169,15 +191,30 @@ class PushExporter:
         self._provision_retry_at = 0.0
         self._provision_recheck_at = 0.0
         self._provisioner: QuestDbProvisioner | None = None
+        if settings.db_type is DbType.INFLUXDB_V2:
+            self._target = Target.from_settings(settings)
         if settings.db_type is DbType.QUESTDB:
-            target = self._target
+            client = self._client = questdb_client(settings)
             self._provisioner = QuestDbProvisioner(
-                lambda sql: questdb_exec(target, sql),
+                lambda sql: self._call(client.execute, sql),
                 settings.questdb_measurement_name,
                 settings.questdb_downsampling.value,
                 settings.questdb_raw_retention_days,
                 settings.questdb_retention_days,
             )
+
+    @staticmethod
+    def _call(function, *args):
+        try:
+            return function(*args)
+        except (QuestDBError, httpx2.HTTPError) as exc:
+            raise to_push_error(exc) from None
+
+    def _write(self, body: str) -> None:
+        if self._client is not None:
+            self._call(self._client.write, body)
+        else:
+            write(self._target, body)
 
     @property
     def measurement(self) -> str:
@@ -194,7 +231,7 @@ class PushExporter:
             self._provisioner.ensure_tables()  # symbol columns exist before the first line arrives
             self._tables_ready = True
         for body in batches(lines):
-            write(self._target, body)
+            self._write(body)
 
     async def cycle(self) -> float:
         """One export; returns the delay until the next one (grows with consecutive failures)."""

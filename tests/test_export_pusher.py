@@ -12,12 +12,19 @@ import threading
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx2
 import pytest
+from gillbates_questdb_client import (
+    QuestDBConfigError,
+    QuestDBQueryError,
+    QuestDBResponseTooLargeError,
+    QuestDBStatementTooLongError,
+    QuestDBWriteError,
+)
 
 from app.config import Settings
 from app.export.lineprotocol import batches, build_lines, escape_key, escape_measurement
-from app.export.pusher import MAX_BACKOFF_SECONDS, PushError, PushExporter, Target, questdb_exec
-from app.export.questdb_admin import EXEC_PATH, exec_target
+from app.export.pusher import MAX_BACKOFF_SECONDS, PushError, PushExporter, Target, to_push_error
 from app.observability.exporter import MetricsExporter, _labels
 from app.observability.stats import ServiceCounters
 
@@ -191,7 +198,7 @@ async def test_questdb_basic_auth_and_provisioning(server) -> None:
     )
     assert await exporter.cycle() == 30
     posts = [r for r in server.requests if r[0] == "POST"]
-    assert posts[0][1] == "/write" and posts[0][2]["Authorization"].startswith("Basic ")
+    assert posts[0][1].split("?")[0] == "/write" and posts[0][2]["Authorization"].startswith("Basic ")
     assert any(
         "CREATE+TABLE" in r[1] or "CREATE%20TABLE" in r[1]
         for r in server.requests
@@ -215,12 +222,25 @@ async def test_rejected_provisioning_does_not_taint_a_stored_write(server) -> No
     assert calls == [False]
 
 
-def test_questdb_exec_sends_the_budgeted_request_target(server) -> None:
-    """The rollup budget is measured on exec_target(), so the wire request must be exactly that."""
-    sql = """SELECT "a b", 'c&d' FROM "rct" WHERE x = 1;"""
-    assert questdb_exec(Target(server.url, "/write", {}, False, exec_path=EXEC_PATH), sql) == {"dataset": []}
-    method, path, _, _ = server.requests[-1]
-    assert (method, path) == ("GET", exec_target(sql))
+@pytest.mark.parametrize(
+    ("status", "retryable"),
+    [(302, False), (400, False), (404, False), (408, True), (413, False), (429, True), (431, False), (503, True)],
+)
+def test_questdb_http_statuses_map_onto_the_retry_decision(status, retryable) -> None:
+    response = httpx2.Response(status, request=httpx2.Request("GET", "http://questdb:9000/exec"))
+    error = to_push_error(httpx2.HTTPStatusError("status", request=response.request, response=response))
+    assert error.retryable is retryable
+    write_error = to_push_error(QuestDBWriteError("write", status_code=status))
+    assert write_error.retryable is retryable
+
+
+def test_questdb_failures_that_repetition_cannot_fix_are_not_retryable() -> None:
+    assert not to_push_error(QuestDBQueryError("syntax error")).retryable
+    assert not to_push_error(QuestDBConfigError("denied")).retryable
+    assert not to_push_error(QuestDBStatementTooLongError("too long")).retryable
+    assert not to_push_error(QuestDBResponseTooLargeError("too large")).retryable
+    assert to_push_error(httpx2.ConnectError("refused")).retryable
+    assert to_push_error(httpx2.ReadTimeout("slow")).retryable
 
 
 async def test_provisioning_runs_once_per_column_set(server) -> None:

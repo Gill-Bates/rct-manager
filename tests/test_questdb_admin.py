@@ -11,27 +11,35 @@ import re
 from pathlib import Path
 
 import pytest
+from gillbates_questdb_client import exec_target_bytes
 from gillbates_rct_protocol.catalog import shipped_registry_path
 from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
 from app.export.questdb_admin import (
-    MAX_EXEC_TARGET_BYTES,
+    MAX_STATEMENT_BYTES,
     PRESETS,
     QuestDbProvisioner,
     effective_raw_days,
-    exec_target,
-    rollup_ddl,
-    rollup_view_name,
-    rollup_views,
-    schema_signature,
-    ttl_days,
+    schema_rollup,
 )
 from app.observability.names import prometheus_name
 
 _ROOT = Path(__file__).resolve().parents[1]
 
 COLUMNS = {"timestamp": "TIMESTAMP", "device": "SYMBOL", "rct_grid_power": "DOUBLE", "rct_api_requests_total": "DOUBLE"}
-_HASH = schema_signature(COLUMNS)
+_LIB = "gillbates_questdb_client.rollups"
+
+
+def _plan(preset: str, columns: dict[str, str]) -> list[tuple[str, str]]:
+    rollup = schema_rollup("rct", PRESETS[preset].rollup_interval)
+    return [(view.name, view.ddl) for view in rollup.plan(columns)]
+
+
+def _view(preset: str, columns: dict[str, str]) -> str:
+    return _plan(preset, columns)[0][0]
+
+
+_HASH = _view("medium", COLUMNS).rsplit("_v", 1)[1]
 
 
 class FakeQuestDb:
@@ -39,21 +47,20 @@ class FakeQuestDb:
         self.ttl, self.recorded, self.view_ok, self.columns = ttl, recorded, view_ok, columns
         self.sql: list[str] = []
 
-    def __call__(self, sql: str) -> dict:
+    def __call__(self, sql: str) -> list:
         self.sql.append(sql)
         if "table_columns" in sql:
-            return {"dataset": [[k, v] for k, v in self.columns.items()]}
+            return [[k, v] for k, v in self.columns.items()]
         if "materialized_views()" in sql:
-            view = rollup_view_name("rct", PRESETS["medium"], schema_signature(self.columns))
-            rows = [[view, "rct", "valid", 5, 5 if self.view_ok else 9]]
+            view = _view("medium", self.columns)
             if "WHERE base_table_name" in sql:
-                rows.append(["rct_rollup_1m_vold", "rct", "valid", 5, 5])
-            return {"dataset": rows}
+                return [[view], ["rct_rollup_1m_vold"]]
+            return [["rct", "valid", 5, 5 if self.view_ok else 9]]
         if "ttlValue" in sql:
-            return {"dataset": [[self.ttl[0], self.ttl[1]]]}
+            return [[self.ttl[0], self.ttl[1]]]
         if "LATEST ON" in sql:
-            return {"dataset": [] if self.recorded is None else [[self.recorded]]}
-        return {}
+            return [] if self.recorded is None else [[self.recorded]]
+        return []
 
     def altered(self) -> list[str]:
         return [s for s in self.sql if s.startswith("ALTER")]
@@ -87,25 +94,22 @@ def test_explicit_raw_above_total_is_clamped_and_logged(caplog: pytest.LogCaptur
 
 
 def test_rollup_ddl() -> None:
-    ddl = rollup_ddl("rct", PRESETS["medium"], COLUMNS, rollup_view_name("rct", PRESETS["medium"], _HASH))
+    (view, ddl), = _plan("medium", COLUMNS)
+    assert view == f"rct_rollup_1m_v{_HASH}"
     assert f'CREATE MATERIALIZED VIEW IF NOT EXISTS "rct_rollup_1m_v{_HASH}" WITH BASE "rct" REFRESH IMMEDIATE' in ddl
     assert 'avg("rct_grid_power") AS "rct_grid_power_avg"' in ddl
     assert 'last("rct_api_requests_total") AS "rct_api_requests_total_last"' in ddl
     assert '"rct_api_requests_total_avg"' not in ddl
     assert "SAMPLE BY 1m ALIGN TO CALENDAR" in ddl and '"device"' in ddl
-    assert rollup_view_name("rct", PRESETS["high"], _HASH) == f"rct_rollup_5m_v{_HASH}"
+    assert _view("high", COLUMNS) == f"rct_rollup_5m_v{_HASH}"
     with pytest.raises(ValueError):
-        rollup_ddl("rct", PRESETS["low"], {"timestamp": "TIMESTAMP"}, "rct_rollup_1m_vdeadbeef")
+        _plan("low", {"timestamp": "TIMESTAMP"})
 
 
-def test_schema_signature_changes_with_the_column_set() -> None:
+def test_view_name_changes_with_the_column_set() -> None:
     other = {**COLUMNS, "rct_grid_frequency": "DOUBLE"}
-    assert schema_signature(COLUMNS) != schema_signature(other)
-    assert schema_signature(COLUMNS) == schema_signature(dict(COLUMNS))  # stable for the same columns
-
-
-def test_ttl_days() -> None:
-    assert ttl_days(2, "WEEKS") == 14 and ttl_days(0, "") == 0 and ttl_days(3, "FORTNIGHT") is None
+    assert _view("medium", COLUMNS) != _view("medium", other)
+    assert _view("medium", COLUMNS) == _view("medium", dict(COLUMNS))  # stable for the same columns
 
 
 def test_off_applies_total_retention_to_the_table() -> None:
@@ -172,7 +176,7 @@ def test_downsampling_sets_view_and_raw_ttl() -> None:
     db = FakeQuestDb()
     assert QuestDbProvisioner(db, "rct", "medium", 3, 90).run()
     assert any(s.startswith("CREATE MATERIALIZED VIEW") for s in db.sql)
-    view = rollup_view_name("rct", PRESETS["medium"], _HASH)
+    view = _view("medium", COLUMNS)
     assert db.altered() == [f'ALTER MATERIALIZED VIEW "{view}" SET TTL 90 DAYS;',
                             'ALTER TABLE "rct" SET TTL 3 DAYS;']
 
@@ -181,13 +185,13 @@ def test_rollup_view_follows_a_changed_column_set() -> None:
     """A metric added after a restart gets a new view name instead of staying out of a stale one."""
     db = FakeQuestDb()
     assert QuestDbProvisioner(db, "rct", "medium", 3, 90).run()
-    first_view = rollup_view_name("rct", PRESETS["medium"], _HASH)
+    first_view = _view("medium", COLUMNS)
     assert any(f'"{first_view}"' in s for s in db.sql if s.startswith("CREATE MATERIALIZED"))
 
     extended_columns = {**COLUMNS, "rct_new_metric": "DOUBLE"}
     db2 = FakeQuestDb(columns=extended_columns)
     assert QuestDbProvisioner(db2, "rct", "medium", 3, 90).run()
-    second_view = rollup_view_name("rct", PRESETS["medium"], schema_signature(extended_columns))
+    second_view = _view("medium", extended_columns)
     assert second_view != first_view
     assert any(f'"{second_view}"' in s for s in db2.sql if s.startswith("CREATE MATERIALIZED"))
     assert any('"rct_new_metric_avg"' in s for s in db2.sql if s.startswith("CREATE MATERIALIZED"))
@@ -212,13 +216,10 @@ class SupersededQuestDb(FakeQuestDb):
         super().__init__()
         self.superseded = superseded
 
-    def __call__(self, sql: str) -> dict:
+    def __call__(self, sql: str) -> list:
         if "materialized_views()" in sql and "WHERE base_table_name" in sql:
             self.sql.append(sql)
-            current = rollup_view_name("rct", PRESETS["medium"], schema_signature(self.columns))
-            rows = [[current, "rct", "valid", 5, 5]]
-            rows += [[name, "rct", "valid", 5, 5] for name in self.superseded]
-            return {"dataset": rows}
+            return [[_view("medium", self.columns)], *([name] for name in self.superseded)]
         return super().__call__(sql)
 
 
@@ -226,7 +227,7 @@ def test_superseded_view_warning_is_logged_once_per_process(caplog: pytest.LogCa
     """The provisioner reruns every recheck cycle over an unchanged schema, so a static set of
     superseded views must warn only once per process; a view first seen on a later run still warns.
     """
-    caplog.set_level("DEBUG", logger="app.export.questdb_admin")
+    caplog.set_level("DEBUG", logger=_LIB)
     db = SupersededQuestDb(["rct_rollup_1m_vold"])
     provisioner = QuestDbProvisioner(db, "rct", "medium", 3, 90)
 
@@ -256,14 +257,14 @@ def test_raw_ttl_waits_for_a_current_view_and_for_data() -> None:
 
 
 def test_a_view_that_is_not_refreshed_yet_warns_only_when_the_lag_persists(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level("DEBUG", logger="app.export.questdb_admin")
+    caplog.set_level("DEBUG", logger=_LIB)
     provisioner = QuestDbProvisioner(FakeQuestDb(view_ok=False), "rct", "medium", None, 90)
     for _ in range(7):
         assert not provisioner.run()
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
     assert not provisioner.run()  # 8th consecutive attempt
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-    assert len(warnings) == 1 and "after 8 attempts" in warnings[0].getMessage()
+    assert len(warnings) == 1 and "after 8 checks" in warnings[0].getMessage()
 
 
 _CATALOG_VALUES = sorted(
@@ -292,19 +293,19 @@ class ShardedQuestDb(FakeQuestDb):
         self.preexisting, self.lagging = preexisting or [], lagging or set()
         self.created: list[str] = []
 
-    def __call__(self, sql: str) -> dict:
+    def __call__(self, sql: str) -> list:
         if sql.startswith("CREATE MATERIALIZED VIEW"):
             self.sql.append(sql)
             self.created.append(re.search(r'IF NOT EXISTS "([^"]+)"', sql).group(1))
-            return {}
+            return []
         if "materialized_views()" in sql:
             self.sql.append(sql)
             known = dict.fromkeys([*self.preexisting, *self.created])
             if "WHERE base_table_name" in sql:
-                return {"dataset": [[name, "rct", "valid", 5, 5] for name in known]}
+                return [[name] for name in known]
             name = re.search(r"WHERE view_name = '([^']+)'", sql).group(1)
             latest = 9 if name in self.lagging else 5
-            return {"dataset": [[name, "rct", "valid", 5, latest]] if name in known else []}
+            return [["rct", "valid", 5, latest]] if name in known else []
         return super().__call__(sql)
 
 
@@ -314,18 +315,18 @@ def _superseded_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def test_every_exec_request_for_the_whole_catalog_stays_under_the_budget() -> None:
     assert len(_CATALOG_VALUES) == 894
-    assert MAX_EXEC_TARGET_BYTES <= 32 * 1024 < 64 * 1024
-    for preset in PRESETS.values():
-        views = rollup_views("rct", preset, CATALOG_COLUMNS)
+    assert MAX_STATEMENT_BYTES <= 32 * 1024 < 64 * 1024
+    for preset in PRESETS:
+        views = _plan(preset, CATALOG_COLUMNS)
         assert len(views) > 1
-        assert all(len(exec_target(ddl)) <= MAX_EXEC_TARGET_BYTES for _, ddl in views)
+        assert all(exec_target_bytes(ddl) <= MAX_STATEMENT_BYTES for _, ddl in views)
     db = ShardedQuestDb()
     assert QuestDbProvisioner(db, "rct", "medium", 3, 90).run()
-    assert max(len(exec_target(sql)) for sql in db.sql) <= MAX_EXEC_TARGET_BYTES
+    assert max(exec_target_bytes(sql) for sql in db.sql) <= MAX_STATEMENT_BYTES
 
 
 def test_shards_cover_every_value_column_exactly_once() -> None:
-    views = rollup_views("rct", PRESETS["medium"], CATALOG_COLUMNS)
+    views = _plan("medium", CATALOG_COLUMNS)
     ddls = [ddl for _, ddl in views]
     for name in _CATALOG_VALUES:
         for alias in _aliases(name):
@@ -336,14 +337,14 @@ def test_shards_cover_every_value_column_exactly_once() -> None:
     names = [view for view, _ in views]
     assert len(set(names)) == len(names)
     assert all(re.fullmatch(rf"rct_rollup_1m_v[0-9a-f]{{10}}_p{i}", view) for i, view in enumerate(names, start=1))
-    assert rollup_views("rct", PRESETS["medium"], dict(CATALOG_COLUMNS)) == views
+    assert _plan("medium", dict(CATALOG_COLUMNS)) == views
     # A metric sorting behind the catalog only renames the shard it lands in.
-    extended = [view for view, _ in rollup_views("rct", PRESETS["medium"], {**CATALOG_COLUMNS, "zzz_new": "DOUBLE"})]
+    extended = [view for view, _ in _plan("medium", {**CATALOG_COLUMNS, "zzz_new": "DOUBLE"})]
     assert extended[: len(names) - 1] == names[:-1]
 
 
 def test_raw_ttl_waits_until_every_shard_is_current() -> None:
-    shards = [view for view, _ in rollup_views("rct", PRESETS["medium"], CATALOG_COLUMNS)]
+    shards = [view for view, _ in _plan("medium", CATALOG_COLUMNS)]
     db = ShardedQuestDb(lagging={shards[-1]})
     provisioner = QuestDbProvisioner(db, "rct", "medium", 3, 90)
     assert not provisioner.run()
@@ -358,7 +359,7 @@ def test_raw_ttl_waits_until_every_shard_is_current() -> None:
 
 def test_sibling_shards_are_not_reported_as_superseded(caplog: pytest.LogCaptureFixture) -> None:
     db = ShardedQuestDb(preexisting=["rct_rollup_1m_vold"])
-    with caplog.at_level("WARNING", logger="app.export.questdb_admin"):
+    with caplog.at_level("WARNING", logger=_LIB):
         assert QuestDbProvisioner(db, "rct", "medium", 3, 90).run()
     warnings = _superseded_warnings(caplog)
     assert len(warnings) == 1 and warnings[0].startswith("QuestDB rollup view 'rct_rollup_1m_vold' is superseded")
@@ -368,9 +369,10 @@ def test_sibling_shards_are_not_reported_as_superseded(caplog: pytest.LogCapture
 def test_an_existing_single_view_for_the_current_schema_is_kept_instead_of_sharding(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    whole = rollup_view_name("rct", PRESETS["medium"], schema_signature(CATALOG_COLUMNS))
+    rollup = schema_rollup("rct", "1m")
+    whole = rollup.view_name(*rollup.split_columns(CATALOG_COLUMNS))
     db = ShardedQuestDb(preexisting=[whole])
-    with caplog.at_level("WARNING", logger="app.export.questdb_admin"):
+    with caplog.at_level("WARNING", logger=_LIB):
         assert QuestDbProvisioner(db, "rct", "medium", 3, 90).run()
     assert not any(s.startswith("CREATE MATERIALIZED VIEW") for s in db.sql)
     assert db.altered() == [f'ALTER MATERIALIZED VIEW "{whole}" SET TTL 90 DAYS;', 'ALTER TABLE "rct" SET TTL 3 DAYS;']
@@ -378,10 +380,7 @@ def test_an_existing_single_view_for_the_current_schema_is_kept_instead_of_shard
 
 
 def test_small_column_sets_keep_the_single_view() -> None:
-    view = rollup_view_name("rct", PRESETS["medium"], _HASH)
-    assert rollup_views("rct", PRESETS["medium"], COLUMNS) == [
-        (view, rollup_ddl("rct", PRESETS["medium"], COLUMNS, view))
-    ]
+    assert [view for view, _ in _plan("medium", COLUMNS)] == [f"rct_rollup_1m_v{_HASH}"]
 
 
 def test_dashboard_discovers_the_view_holding_its_rollup_column() -> None:
@@ -392,5 +391,5 @@ def test_dashboard_discovers_the_view_holding_its_rollup_column() -> None:
     panel = next(p for p in dashboard["panels"] if p["id"] == 7)
     raw_sql = panel["targets"][0]["rawSql"]
     assert '"rct_grid_power_watts_avg"' in raw_sql and 'FROM "${rollup_view}"' in raw_sql
-    ddls = [ddl for _, ddl in rollup_views("rct", PRESETS["medium"], CATALOG_COLUMNS)]
+    ddls = [ddl for _, ddl in _plan("medium", CATALOG_COLUMNS)]
     assert sum('AS "rct_grid_power_watts_avg"' in ddl for ddl in ddls) == 1

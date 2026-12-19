@@ -414,8 +414,8 @@ source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirector
 
 [[package]]
 name = "gillbates-questdb-client"
-version = "0.17.1"
-source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.17.1#b0fdcf23589208a41d4090e92ffc7cd143877963" }
+version = "0.18.0"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.18.0#fd598357d4a398028c356cd624236c586e8db7d3" }
 dependencies = [
     { name = "httpx2" },
 ]
@@ -1211,6 +1211,7 @@ dependencies = [
     { name = "gillbates-questdb-client" },
     { name = "gillbates-rct-history" },
     { name = "gillbates-rct-protocol" },
+    { name = "httpx2" },
     { name = "jinja2" },
     { name = "markdown" },
     { name = "nh3" },
@@ -1242,10 +1243,11 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.139" },
     { name = "gillbates-logging", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2" },
-    { name = "gillbates-questdb-client", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.17.1" },
+    { name = "gillbates-questdb-client", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.18.0" },
     { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.4.1" },
     { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.2" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },
+    { name = "httpx2", specifier = ">=2.18,<3" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.156" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "markdown", specifier = "==3.11.4" },
