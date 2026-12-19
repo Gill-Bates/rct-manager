@@ -16,6 +16,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from urllib.parse import quote_plus, urlencode
 
+from gillbates_questdb_client.sql import db_ttl_days as ttl_days
+from gillbates_questdb_client.sql import quote_ident as ident
+from gillbates_questdb_client.sql import quote_literal as literal
+
 log = logging.getLogger(__name__)
 
 EXEC_PATH = "/exec"
@@ -28,13 +32,6 @@ _SELECT_SEP = ",\n        "
 _NOT_REFRESHED_WARN_AFTER = 8
 
 STATE_TABLE = "_rct_export_state"
-_TTL_UNIT_HOURS = {
-    "HOUR": 1,
-    "DAY": 24,
-    "WEEK": 24 * 7,
-    "MONTH": 24 * 30,
-    "YEAR": 24 * 365,
-}
 _COUNTER_SUFFIXES = ("_total", "_sum", "_count")
 
 
@@ -51,14 +48,6 @@ PRESETS: dict[str, Preset] = {
 }
 
 Execute = Callable[[str], dict]
-
-
-def ident(name: str) -> str:
-    return '"' + str(name).replace('"', '""') + '"'
-
-
-def literal(value: str) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
 
 
 def effective_raw_days(
@@ -210,18 +199,6 @@ def rollup_views(table: str, preset: Preset, columns: dict[str, str]) -> list[tu
             raise ValueError(f"rollup shard '{view}' exceeds the QuestDB /exec request budget")
         views.append((view, ddl))
     return views
-
-
-def ttl_days(value: object, unit: object) -> int | None:
-    """Whole days of a QuestDB TTL (months and years approximated); None for an unknown unit."""
-    try:
-        amount = int(value or 0)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        return None
-    if amount <= 0:
-        return 0
-    hours = _TTL_UNIT_HOURS.get(str(unit or "").upper().rstrip("S"))
-    return None if hours is None else amount * hours // 24
 
 
 class QuestDbProvisioner:
