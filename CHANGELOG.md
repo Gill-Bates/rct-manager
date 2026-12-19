@@ -2,6 +2,7 @@
 - `New` **Breaking:** RCT Manager now requires Python 3.14. The published Docker image is unaffected (it is built on `python:3.14-slim`); a direct `pip install` or local venv needs a matching interpreter.
 - `New` The inbound push gateway of the 1.2.3 pre-release builds is not part of RCT Manager: it moved to the separate rct-gateway service. RCT Manager stays an outbound tool that polls the inverter in the home network; inbound settings saved by those builds are ignored.
 - `New` The log now explains connection drops after an unanswered read and tells value-read timeouts apart; the transport diagnostics page lists the log lines.
+- `New` QuestDB retention and rollups now run on the shared retention engine of `gillbates-questdb-client` 0.19. The rollup views get new names and start empty, the ownership ledger is the new table `_rct_export_retention`; views and the `_rct_export_state` table of earlier builds are not adopted and stay until an administrator drops them.
 - `Fix` QuestDB rollup views for metric schemas too wide for one request are now split across several views automatically, so downsampling no longer fails to provision.
 - `Fix` An unchanged initial administrator password is now regenerated on every restart, so a missed startup password is no longer final.
 - `Fix` The charging plan header no longer shows a separate preview note; the Dry-Run state stays visible in the card title.

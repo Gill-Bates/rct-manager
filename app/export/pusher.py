@@ -280,7 +280,7 @@ class PushExporter:
         Two concerns, deliberately separated: the schema DDL (``CREATE MATERIALIZED VIEW``) only
         needs to run when the column set changes, but the rollup *health* must keep being checked.
         The provisioner's ``run()`` does both — its DDL is ``IF NOT EXISTS`` (idempotent) and it
-        re-checks ``_view_current`` and reconciles the TTL every time — so this method re-invokes it
+        re-checks view readiness and reconciles the TTL every time — so this method re-invokes it
         periodically even when the columns are unchanged. Without that re-check a view that turns
         ``invalid`` or stops refreshing days later goes unnoticed while the shortened raw TTL keeps
         deleting data no working rollup holds. A changed column set runs immediately (bypassing the

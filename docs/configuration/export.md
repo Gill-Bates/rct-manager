@@ -39,7 +39,10 @@ own backoff; its failures do not mark the export as failed.
   `QUESTDB_RETENTION_DAYS` is ignored in this mode.
 - `QUESTDB_DOWNSAMPLING=low` (1 min rollup, 30 days raw), `medium` (1 min, 7 days) or
   `high` (5 min, 1 day) creates a materialized view `<table>_rollup_<interval>_v<signature>` named
-  from its interval and current column signature. `QUESTDB_RETENTION_DAYS` sets the view TTL.
+  from its interval and the hash of its definition and current columns. `QUESTDB_RETENTION_DAYS`
+  sets the view TTL. Views and the ownership ledger `_rct_export_retention` start empty: views
+  and the `_rct_export_state` table of earlier builds are neither read nor adopted, stay in the
+  database and can be dropped by the administrator.
 - When that view definition would exceed 32 KiB per `/exec` request, the rollup is split across
   several views `<table>_rollup_<interval>_v<signature>_p<n>`. Each of them carries all tag
   columns and its own share of the metric columns; together they cover every metric. An existing
@@ -48,5 +51,5 @@ own backoff; its failures do not mark the export as failed.
   the total retention unless the total is unlimited (`0`).
 - The view is created after the first data arrived and covers the columns present at that time.
 - A TTL that already exists and was not set by this service is never replaced.
-  The raw TTL is only applied once every rollup view is refreshed.
+  The raw TTL is only applied once every rollup view has refreshed past the data written.
 - Rollup views replaced by a changed column set are reported in the log and never dropped.

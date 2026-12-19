@@ -408,14 +408,19 @@ wheels = [
 ]
 
 [[package]]
+name = "gillbates-github-release-checker"
+version = "0.1.1"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fgithub-release-checker&rev=gillbates-github-release-checker-v0.1.1#2f7f2cb1e68a051d0e427d9f33e5c0058a26bd19" }
+
+[[package]]
 name = "gillbates-logging"
 version = "0.14.2"
 source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2#598d064f6decbe54ed4de9924411dc8ec63d2a81" }
 
 [[package]]
 name = "gillbates-questdb-client"
-version = "0.18.0"
-source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.18.0#fd598357d4a398028c356cd624236c586e8db7d3" }
+version = "0.19.0"
+source = { git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.19.0#3f12ad9722ca1df1de19c4ef1b377af6d154c410" }
 dependencies = [
     { name = "httpx2" },
 ]
@@ -1207,6 +1212,7 @@ dependencies = [
     { name = "argon2-cffi" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "gillbates-github-release-checker" },
     { name = "gillbates-logging" },
     { name = "gillbates-questdb-client" },
     { name = "gillbates-rct-history" },
@@ -1242,8 +1248,9 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.139" },
+    { name = "gillbates-github-release-checker", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fgithub-release-checker&rev=gillbates-github-release-checker-v0.1.1" },
     { name = "gillbates-logging", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Flogging&rev=gillbates-logging-v0.14.2" },
-    { name = "gillbates-questdb-client", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.18.0" },
+    { name = "gillbates-questdb-client", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Fquestdb-client&rev=gillbates-questdb-client-v0.19.0" },
     { name = "gillbates-rct-history", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-history&rev=gillbates-rct-history-v0.4.1" },
     { name = "gillbates-rct-protocol", git = "https://github.com/Gill-Bates/python-libraries.git?subdirectory=packages%2Frct-protocol&rev=gillbates-rct-protocol-v0.5.2" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },

@@ -6,16 +6,17 @@
 
 """QuestDB OSS provisioning: table, TTL and materialized-view rollups.
 
-Rollup planning and TTL ownership live in ``gillbates-questdb-client``; this module holds the
-app's presets, its counter rule and its table layout. A TTL that exists and was not set by this
-service belongs to the administrator and is never replaced.
+Rollup planning, readiness and TTL ownership live in ``gillbates-questdb-client``'s
+``RetentionEngine``; this module holds the app's presets, its counter rule and its table layout.
+A TTL that exists and was not set by this service belongs to the administrator and is never
+replaced.
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from gillbates_questdb_client import RollupProvisioner, SchemaRollup
+from gillbates_questdb_client import RetentionEngine, RetentionPolicy, RetentionStatus, Rollup
 from gillbates_questdb_client import quote_ident as ident
 
 log = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ log = logging.getLogger(__name__)
 # half of it stays free for the request line, Host, Authorization and a possible decoded copy.
 MAX_STATEMENT_BYTES = 32 * 1024
 
-STATE_TABLE = "_rct_export_state"
+STATE_TABLE = "_rct_export_retention"
 _COUNTER_SUFFIXES = ("_total", "_sum", "_count")
 
 
@@ -84,12 +85,12 @@ def counter_aggregates(name: str) -> tuple[str, ...]:
     return ("last",) if name.endswith(_COUNTER_SUFFIXES) else ("avg", "min", "max", "last")
 
 
-def schema_rollup(table: str, interval: str) -> SchemaRollup:
-    return SchemaRollup(table, interval, counter_aggregates, max_statement_bytes=MAX_STATEMENT_BYTES)
+def rollup_for(table: str, interval: str) -> Rollup:
+    return Rollup(table, interval, value_aggregates=counter_aggregates, max_statement_bytes=MAX_STATEMENT_BYTES)
 
 
 class QuestDbProvisioner:
-    """The app's retention policy on top of the library's ``RollupProvisioner``."""
+    """The app's retention policy on top of the library's ``RetentionEngine``."""
 
     def __init__(
         self,
@@ -105,20 +106,25 @@ class QuestDbProvisioner:
         self.total_days = total_days
         self.raw_days = effective_raw_days(downsampling, raw_days, total_days)
         preset = PRESETS.get(downsampling)
-        self._preset = preset
-        # Without a preset only the table TTL is managed; the interval is never used.
-        rollup = schema_rollup(table, preset.rollup_interval if preset else "1m")
-        self._rollups = RollupProvisioner(execute, rollup, STATE_TABLE, self.raw_days or 0, total_days)
+        self._engine = RetentionEngine(execute, state_table=STATE_TABLE)
+        if preset is None:
+            days = (self.raw_days or 0) if downsampling == "manual" else total_days
+            self._policy = RetentionPolicy(table, full_days=days)
+        else:
+            self._policy = RetentionPolicy(
+                table,
+                (rollup_for(table, preset.rollup_interval),),
+                raw_days=self.raw_days or 0,
+                full_days=total_days,
+                view_days=total_days,
+            )
 
     def ensure_tables(self) -> None:
         self._exec(create_table_sql(self.table))
-        self._rollups.ensure_state_table()
 
     def run(self, *, ensure: bool = True) -> bool:
         """Apply retention and rollups; False while any rollup view is not ready (retry later)."""
         if ensure:
             self.ensure_tables()
-        if self._preset is None:
-            days = (self.raw_days or 0) if self.downsampling == "manual" else self.total_days
-            return self._rollups.apply_ttl(self.table, days, view=False)
-        return self._rollups.run()
+        status = self._engine.run(self._policy).status
+        return status in (RetentionStatus.ACTIVE, RetentionStatus.DISABLED)
