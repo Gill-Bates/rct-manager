@@ -154,7 +154,7 @@ class PlanDispatchHandoff:
         if not self._enabled:
             # Default, shipped state: compute and log, issue no command.
             if is_handback:
-                log.info(
+                log.debug(
                     "Automatic charging-plan execution is disabled for inverter %s; "
                     "no grid charging is scheduled for the current time. No command sent.",
                     device_id,

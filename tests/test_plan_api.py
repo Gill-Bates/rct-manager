@@ -267,7 +267,7 @@ async def test_factory_default_off_handoff_logs_slots_without_commanding(
                 slots=(active_slot,),
             )
         )
-        with caplog.at_level(logging.INFO, logger="app.energy.plan_handoff"):
+        with caplog.at_level(logging.DEBUG, logger="app.energy.plan_handoff"):
             async with asyncio.timeout(1.0):
                 while not any(
                     "Charging-plan preview for inverter main: grid charging" in record.message

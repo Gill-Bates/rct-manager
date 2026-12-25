@@ -117,7 +117,7 @@ async def test_disabled_handoff_log_explains_the_plan_without_internal_placehold
         )
     )
 
-    with caplog.at_level(logging.INFO, logger="app.energy.plan_handoff"):
+    with caplog.at_level(logging.DEBUG, logger="app.energy.plan_handoff"):
         assert await handoff.offer(DEVICE, slot) is False
 
     message = caplog.records[-1].getMessage()
@@ -126,9 +126,11 @@ async def test_disabled_handoff_log_explains_the_plan_without_internal_placehold
     assert "no command sent" in message.lower()
     assert "None" not in message and "none..none" not in message
     if action is EnergyAction.CHARGE:
+        assert caplog.records[-1].levelno == logging.INFO
         assert "grid charging to 90% SoC at up to 3000 W" in message
         assert f"from {slot.start.isoformat()} to {slot.end.isoformat()}" in message
     else:
+        assert caplog.records[-1].levelno == logging.DEBUG
         assert "no grid charging is scheduled for the current time" in message
     assert manager.calls == []
 
