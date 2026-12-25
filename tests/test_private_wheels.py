@@ -317,10 +317,20 @@ def test_the_image_build_context_is_only_the_wheels_directory():
         assert contexts and all(context.rstrip('"').endswith(suffix) for context in contexts), path
 
 
-def test_manual_publication_uses_the_gated_builder():
-    manual = _text("setup.conf").split("# --- Manual Build ---", 1)[1].split("# Dev image only", 1)[0]
-    assert 'IMAGE_TAGS="${VERSION} latest" PLATFORM=linux/amd64 docker/build.sh' in manual
-    assert "docker buildx build" not in manual
+def test_manual_publication_builds_with_verified_wheels():
+    manual = _text("setup.conf").split("# -- Build Docker", 1)[1].split("# --- Docs Check ---", 1)[0]
+    assert manual.count("docker buildx build") == 2
+    assert "--secret id=python_libraries_token,env=PYTHON_LIBRARIES_TOKEN" in manual
+    assert '--output "type=local,dest=$WHEEL_ARTIFACT"' in manual
+    verification = 'python3 tools/private_wheels.py --lock uv.lock verify "$WHEEL_ARTIFACT"'
+    assert manual.index(verification) < manual.rindex("docker buildx build")
+    assert '--build-context "wheels=$WHEEL_ARTIFACT/wheels"' in manual
+    assert "--target export" in manual and "--target runtime" in manual
+    assert manual.count("--platform linux/amd64") == 2
+    assert '-t "${REGISTRY}/${PROJECT}:${VERSION}"' in manual
+    assert '-t "${REGISTRY}/${PROJECT}:latest"' in manual and "--push" in manual
+    for argument in ("APP_VERSION=$VERSION", "GIT_SHA=$GIT_SHA", "BUILD_DATE=$BUILD_DATE"):
+        assert f'--build-arg "{argument}"' in manual
     result = subprocess.run(["bash", "-n"], input=manual, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
 

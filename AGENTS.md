@@ -74,7 +74,7 @@ in English; keep agent progress and open verification tasks in ignored `.agents/
 
 ## Build and release artifacts
 
-Use the `ci-pipelines` release and Trivy gate rules for pipeline changes. Build each release
+Use the `ci-pipelines` release and Trivy gate rules for pipeline changes. For CI releases, build each
 image once per target platform. Smoke-test and scan that image in the local Docker store, verify
 its image ID before pushing, and build the multi-arch index from the platform digests returned by
 the pushes. Attach attestations to the published digest. Use the scanner supplied by a reviewed,
@@ -126,11 +126,17 @@ job alone holds the attestation scopes). Trivy always runs the complete report f
 verdict with `.trivyignore` (every entry needs `exp:YYYY-MM-DD`) and binds the image report to the scanned reference.
 The source scan uses the CLI from `tools/install_trivy.py` (checksum-verified release).
 
-Local publication goes through `docker/build.sh`; `setup.conf` delegates its Manual Build block to
-that script. It builds one platform with `--load`, checks the exact image ID with the producer tree
-checker and all-native imports, runs health/UID/version smoke checks, scans the local image, and
-publishes only afterward through the existing ID-guarded publisher. Aliases use the returned push
-digest; never rebuild after verification or bypass this path with `buildx --push`.
+Local publication in `setup.conf` uses direct `docker buildx build` commands for `linux/amd64`.
+It exports the checked private wheels to a temporary directory outside the checkout, verifies
+the artifact, and passes only its `wheels/` directory as the named build context. The runtime build
+pushes the manifest version and `latest` tags with version, revision and build-date metadata.
+This user-approved local path omits the finished-image smoke checks and Trivy scan; CI release
+gates remain mandatory. The subshell removes the wheel artifact on exit.
+
+`docker/build.sh` remains available for gated local publication: it builds with `--load`, checks
+the exact image ID with the producer tree checker and native imports, runs health/UID/version
+smoke checks, scans the local image, and publishes through the ID-guarded publisher. Aliases use
+the returned push digest; this gated path never rebuilds after verification.
 
 The script requires `RELEASE_TOKEN`, `TRIVY_BINARY`, `TRIVY_SHA256` and an existing external
 `BUILD_EVIDENCE_DIR`. `PLATFORM` selects `linux/amd64` or `linux/arm64`; `IMAGE` and `IMAGE_TAGS` select
