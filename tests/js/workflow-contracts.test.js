@@ -40,3 +40,24 @@ test('actions are pinned to a commit and no step may fail silently', () => {
         assert.doesNotMatch(text, /continue-on-error/, name);
     }
 });
+
+test('docs dependency scan recognizes the frozen input and retains package coverage proof', () => {
+    const docs = read('.github/workflows/docs-build.yml');
+    const frozen = docs.match(/pip freeze --all > (\S+)/)?.[1];
+    assert.ok(frozen, 'the scan must use all installed package versions');
+    const scan = docs.match(/      - name: Trivy scan docs dependencies\n([\s\S]*?)(?=\n      - name:)/)?.[1];
+    assert.ok(scan, 'docs dependency scan step is required');
+    const [, analyzer, pattern] = scan.match(/^ {10}TRIVY_FILE_PATTERNS: '([^:]+):([^']+)'$/m) || [];
+    assert.equal(analyzer, 'pip');
+    const filePattern = new RegExp(pattern);
+    assert.match(frozen, filePattern);
+    assert.match(`scan/${frozen}`, filePattern);
+    assert.doesNotMatch(`other-${frozen}`, filePattern);
+    assert.doesNotMatch(frozen.replace('.txt', 'Xtxt'), filePattern);
+    assert.doesNotMatch(`${frozen}.bak`, filePattern);
+    assert.equal(scan.match(/^ {10}scan-ref: '([^']+)'$/m)?.[1], frozen);
+    assert.match(scan, /^ {10}list-all-pkgs: true$/m);
+    assert.match(scan, /^ {10}TRIVY_IGNOREFILE: \/dev\/null$/m);
+    assert.equal(docs.match(/--expect-class lang-pkgs --expect-target (\S+)/)?.[1], frozen);
+    assert.match(docs, /--ignorefile \.trivyignore --fail-on-findings/);
+});

@@ -82,9 +82,7 @@ jobs:
           set -euo pipefail
           pip freeze --all > docs-requirements-frozen.txt
           echo "Scanning $(grep -c '==' docs-requirements-frozen.txt) resolved packages"
-      # Vulnerabilities only; secret and misconfig scanning of the sources is
-      # not part of this pipeline. The file name must contain "requirement" or
-      # Trivy's pip analyzer skips it.
+      # Vulnerabilities only; secret and misconfig scanning of the sources is not part of this pipeline.
       - name: Trivy scan docs dependencies
         id: trivy
         # Pinned to an immutable commit SHA, see GHSA-69fq-xp46-6x23.
@@ -92,6 +90,8 @@ jobs:
         env:
           # Trivy loads ./.trivyignore by default; the report must stay complete.
           TRIVY_IGNOREFILE: /dev/null
+          # The pip analyzer defaults to requirements.txt; explicitly include the frozen input.
+          TRIVY_FILE_PATTERNS: 'pip:(^|/)docs-requirements-frozen\.txt$'
         with:
           cache: 'true'
           scan-type: 'fs'
