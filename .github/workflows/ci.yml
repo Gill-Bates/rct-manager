@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
 # The PR gate: calls gate.yml (gillbates wheels, ruff, pytest, workflow lint, shellcheck,
-# Dockerfile check, manifest invariants) for every push and pull request. release.yml calls the
+# Dockerfile check, manifest invariants) for code-relevant pushes and pull requests. Branch creation
+# alone skips the jobs; documentation-only changes belong to docs-build.yml. release.yml calls the
 # same reusable workflow before a tag is allowed to publish, so both run
 # identical checks against identical code - see gate.yml for why that matters.
 # Related: docs-build.yml (documentation). docker/build.sh stays the manual
@@ -15,9 +16,21 @@ on:
     branches:
       - main
       - 'feature/**'
+    paths: &code_paths
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '!zensical.toml'
+      - 'app/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'docker/**'
+      - '.github/**'
+      - 'CHANGELOG.md'
   pull_request:
     branches:
       - main
+    paths: *code_paths
   workflow_dispatch:
 
 permissions:
@@ -30,6 +43,8 @@ concurrency:
 jobs:
   gate:
     name: Gate
+    # GitHub's new-branch diff includes existing commits; do not rebuild them on ref creation.
+    if: github.event_name != 'push' || !github.event.created
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read

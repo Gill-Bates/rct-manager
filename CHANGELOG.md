@@ -1,3 +1,10 @@
+## [1.3.1] - 2027-xx-xx
+
+
+<details markdown="1">
+<summary>Previous versions...</summary>
+
+
 ## [1.3.0] - 2026-12-25
 
 - `New` Record metrics in the built-in Internal TSDB, now the default storage choice, with configurable retention starting at seven days. Recording remains off until enabled; InfluxDB 2 and QuestDB are still available.
@@ -16,9 +23,6 @@
 - `Security` Personal access tokens cannot bypass metrics-endpoint restrictions using coerced boolean values. Sensitive settings still require an administrator session.
 - `Security` Same-origin admin requests and listener reconnects work behind trusted TLS proxies without trusting unlisted forwarded headers. The example Compose stack trusts only local proxies by default.
 - `Security` Disabled API documentation also protects its static assets, and oversized streamed request bodies are rejected cleanly without masking genuine disconnects.
-
-<details markdown="1">
-<summary>Previous versions...</summary>
 
 ## [1.2.2] - 2026-11-09
 
