@@ -165,14 +165,29 @@ docker logs "$SMOKE_CONTAINER" > "$EVIDENCE_DIR/smoke.log" 2>&1
 docker exec "$SMOKE_CONTAINER" python -c 'import app.core.config, app.api.app_factory'
 [[ "$(docker exec "$SMOKE_CONTAINER" python -c "import tomllib; print(tomllib.load(open('/app/pyproject.toml','rb'))['project']['version'])")" == "$APP_VERSION" ]] \
     || { printf '%s\n' 'ERROR: image version differs from the manifest' >&2; exit 1; }
-"$TRIVY_BINARY" --version > "$EVIDENCE_DIR/scanner-version"
+run_scanner --version > "$EVIDENCE_DIR/scanner-version"
+printf '{}\n' > "$ARTIFACT_DIR/trivy.yaml"
 # Source secrets and misconfiguration remain owned by gate.yml; this scan covers all image vulnerabilities.
-"$TRIVY_BINARY" image --image-src docker --scanners vuln --vuln-type os,library --list-all-pkgs \
+run_scanner image --config "$ARTIFACT_DIR/trivy.yaml" --image-src docker \
+    --scanners vuln --vuln-type os,library --list-all-pkgs --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+    --ignore-unfixed=false --skip-db-update=false --skip-java-db-update=false --offline-scan=false --exit-code 0 \
     --ignorefile /dev/null --format json --output "$EVIDENCE_DIR/trivy.json" --cache-dir "$ARTIFACT_DIR/trivy-cache" "$IMAGE_ID"
 python3 "$REPO_ROOT/tools/trivy_report.py" status "$EVIDENCE_DIR/trivy.json" \
     --expect-class os-pkgs --expect-class lang-pkgs --expect-artifact "$IMAGE_ID" \
     --ignorefile "$REPO_ROOT/.trivyignore" --fail-on-findings --verdict-file "$EVIDENCE_DIR/trivy.status"
 }
+
+run_scanner() (
+    local scanner="$TRIVY_BINARY" variable
+    # Only database mirror locations may vary; standard proxy and CA environment stays available.
+    for variable in "${!TRIVY_@}"; do
+        case "$variable" in
+            TRIVY_DB_REPOSITORY|TRIVY_JAVA_DB_REPOSITORY) ;;
+            *) unset "$variable" ;;
+        esac
+    done
+    "$scanner" "$@"
+)
 
 publish_image() {
 # The existing publisher checks the unique local tag against the scanned ID immediately before pushing.

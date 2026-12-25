@@ -4,6 +4,8 @@
 
 # Repository and local tooling state
 .git/
+AGENTS.md
+**/AGENTS.md
 **/.omc/
 **/.omx/
 **/.agents/

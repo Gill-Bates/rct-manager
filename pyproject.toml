@@ -55,6 +55,9 @@ include = ["app*"]
 "app.admin" = ["templates/*.html", "static/*", "static/**/*", "*.json"]
 "app.api" = ["docs_static/*"]
 
+[tool.setuptools.exclude-package-data]
+"*" = ["AGENTS.md", "**/AGENTS.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

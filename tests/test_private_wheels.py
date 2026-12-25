@@ -373,12 +373,26 @@ if args == ['--version']:
     raise SystemExit(0)
 with open(os.environ['CALL_LOG'], 'a') as stream:
     stream.write(json.dumps(['scan', *args]) + '\\n')
+configuration = Path(args[args.index('--config') + 1]) if '--config' in args else Path(
+    os.environ.get('TRIVY_CONFIG', 'trivy.yaml'))
+config = json.loads(configuration.read_text()) if configuration.exists() else {}
+settings = {'environment': {key: value for key, value in os.environ.items() if key.startswith('TRIVY_')},
+            'config': config, 'path': str(configuration),
+            'proxy': os.environ.get('HTTPS_PROXY'), 'ca': os.environ.get('SSL_CERT_FILE')}
+Path(os.environ['SCANNER_SETTINGS']).write_text(json.dumps(settings))
 report = {'SchemaVersion': 2, 'ArtifactName': args[-1], 'Results': [
     {'Class': cls, 'Target': cls, 'Packages': [{'Name': 'demo'}]}
     for cls in ('os-pkgs', 'lang-pkgs')]}
-if os.environ.get('FAIL_STAGE') == 'scan':
+if os.environ.get('FAIL_STAGE') in ('scan', 'malformed'):
     report['Results'][0]['Vulnerabilities'] = [
-        {'VulnerabilityID': 'CVE-test', 'Severity': 'HIGH', 'FixedVersion': '2'}]
+        {'VulnerabilityID': 'CVE-test', 'Severity': 'HIGH', 'PkgName': 'demo',
+         'InstalledVersion': '1', 'FixedVersion': '2'}]
+    if os.environ.get('FAIL_STAGE') == 'malformed':
+        del report['Results'][0]['Vulnerabilities'][0]['PkgName']
+    severity = args[args.index('--severity') + 1] if '--severity' in args else os.environ.get(
+        'TRIVY_SEVERITY', ','.join(config.get('severity', ['HIGH'])))
+    if 'HIGH' not in severity:
+        report['Results'][0]['Vulnerabilities'] = []
 Path(args[args.index('--output') + 1]).write_text(json.dumps(report))
 """
 
@@ -413,6 +427,7 @@ def _publish_environment(tmp_path, monkeypatch, failure):
     monkeypatch.setenv("TRIVY_SHA256", private_wheels._digest(bin_dir / "trivy"))
     monkeypatch.setenv("APP_VERSION", tomllib.loads(_text("pyproject.toml"))["project"]["version"])
     monkeypatch.setenv("FAIL_STAGE", failure)
+    monkeypatch.setenv("SCANNER_SETTINGS", str(tmp_path / "scanner-settings.json"))
     return evidence, tmp_path / "calls.jsonl"
 
 
@@ -455,7 +470,7 @@ def test_local_publish_checks_the_finished_image_before_promoting_its_digest(tmp
     assert not Path(artifact_path).parent.exists()
 
 
-@pytest.mark.parametrize("failure", ["tree", "imports", "smoke", "privilege", "scan", "drift", "checksum"])
+@pytest.mark.parametrize("failure", ["tree", "imports", "smoke", "privilege", "scan", "malformed", "drift", "checksum"])
 def test_local_publish_fails_closed_before_any_push(tmp_path, monkeypatch, failure):
     evidence, log = _publish_environment(tmp_path, monkeypatch, failure)
     if failure == "checksum":
@@ -467,10 +482,67 @@ def test_local_publish_fails_closed_before_any_push(tmp_path, monkeypatch, failu
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     assert not any(call[0] == "push" or call[:3] == ["buildx", "imagetools", "create"] for call in calls)
     assert not any("--push" in call for call in calls)
-    if failure in ("smoke", "privilege", "scan", "drift"):
+    if failure in ("smoke", "privilege", "scan", "malformed", "drift"):
         assert calls[-1] == ["rm", "-f", "smoke-container"]
     if failure == "scan":
-        assert (next(evidence.iterdir()) / "trivy.json").is_file()
+        assert result.returncode == 1 and "1 HIGH with a fix available" in result.stdout
+        assert "incomplete finding entry" not in result.stderr
+        retained = next(evidence.iterdir())
+        assert "1 HIGH with a fix available" in (retained / "trivy.status").read_text()
+        assert (retained / "trivy.json").is_file()
+    if failure == "malformed":
+        assert "incomplete finding entry" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "TRIVY_SEVERITY",
+        "TRIVY_SKIP_FILES",
+        "TRIVY_SKIP_DB_UPDATE",
+        "TRIVY_OFFLINE_SCAN",
+        "TRIVY_CONFIG",
+        "default-config",
+    ],
+)
+def test_inherited_scanner_policy_cannot_hide_a_fixable_high(tmp_path, monkeypatch, source):
+    _, log = _publish_environment(tmp_path, monkeypatch, "scan")
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "trivy.yaml"
+    config.write_text('{"severity": ["LOW"], "skip-files": ["**"], "db": {"skip-update": true}}')
+    if source != "default-config":
+        value = {"TRIVY_SEVERITY": "LOW", "TRIVY_SKIP_FILES": "**", "TRIVY_CONFIG": str(config)}.get(source, "true")
+        monkeypatch.setenv(source, value)
+    result = subprocess.run(
+        ["bash", str(ROOT / "docker/build.sh")], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode == 1 and "1 HIGH with a fix available" in result.stdout, result.stderr
+    settings = json.loads((tmp_path / "scanner-settings.json").read_text())
+    assert settings["environment"] == {} and settings["config"] == {}
+    assert settings["path"] != str(config)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    scan = next(call for call in calls if call[0] == "scan")
+    assert scan[scan.index("--severity") + 1] == "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+    assert "--ignore-unfixed=false" in scan and "--skip-db-update=false" in scan
+    assert "--skip-java-db-update=false" in scan and "--offline-scan=false" in scan
+    assert not any(call[0] == "push" for call in calls)
+
+
+def test_scanner_retains_only_database_mirrors_and_standard_connectivity(tmp_path, monkeypatch):
+    _publish_environment(tmp_path, monkeypatch, "scan")
+    mirrors = {"TRIVY_DB_REPOSITORY": "mirror.example/db:2", "TRIVY_JAVA_DB_REPOSITORY": "mirror.example/java-db:1"}
+    for name, value in mirrors.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example:8443")
+    monkeypatch.setenv("SSL_CERT_FILE", "/example/company-ca.pem")
+    monkeypatch.setenv("TRIVY_IGNORE_POLICY", "/example/allow-all.rego")
+    result = subprocess.run(
+        ["bash", str(ROOT / "docker/build.sh")], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode == 1 and "1 HIGH with a fix available" in result.stdout
+    settings = json.loads((tmp_path / "scanner-settings.json").read_text())
+    assert settings["environment"] == mirrors and settings["config"] == {}
+    assert settings["proxy"] == "https://proxy.example:8443" and settings["ca"] == "/example/company-ca.pem"
 
 
 @pytest.mark.parametrize("argument", ["--push", "--output=type=registry", "--platform=linux/arm64", "--target=build"])
