@@ -29,6 +29,7 @@ from fastapi.security import HTTPBearer
 from gillbates_rct_protocol.catalog.base import is_numeric
 from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from gillbates_rct_protocol.types import StructKind
+from gillbates_watchdog import ServiceSpec, ServiceSupervisor
 
 from app import __version__
 from app.admin.api import (
@@ -943,17 +944,40 @@ async def _inventory_loop(
 
 
 async def _export_loop(runtime: Runtime, parts: _Parts) -> None:
-    """Push export; a configuration or runtime fault here must never stop the API."""
+    """Supervise export independently of device and dispatch jobs."""
     from app.export.pusher import PushExporter
 
+    supervisor = ServiceSupervisor(clock=runtime.clock.monotonic, sleep=runtime.clock.sleep)
+    runtime.export_supervisor = supervisor
+    runs: set[asyncio.Task] = set()
+
+    async def run_export() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        runs.add(task)
+        try:
+            parts.service.export_enabled = True
+            await PushExporter(runtime.settings, parts.exporter, parts.service, runtime.clock).run()
+        finally:
+            parts.service.export_enabled = False
+            runs.discard(task)
+
+    def request_stop() -> None:
+        for task in runs:
+            task.cancel()
+
     try:
-        parts.service.export_enabled = True
-        await PushExporter(
-            runtime.settings, parts.exporter, parts.service, runtime.clock
-        ).run()
-    except Exception:
-        log.exception("Metrics export stopped")
+        supervisor.add(ServiceSpec("metrics-export", run_export, request_stop=request_stop))
+        await asyncio.Future()
     finally:
+        supervisor.begin_shutdown()
+        try:
+            await supervisor.stop(timeout=0, cancel_timeout=5)
+        finally:
+            # A cancelled exporter can still own a store thread; finish it before replacing the FIFO owner.
+            await asyncio.gather(*runs, return_exceptions=True)
+            await supervisor.stop(timeout=0, cancel_timeout=5)
+            runtime.export_supervisor = None
         parts.service.export_enabled = False
 
 
@@ -1725,6 +1749,9 @@ def _lifespan(
         finally:
             primary_error = sys.exception()
             closing = True  # an in-flight reconfiguration stops starting work from here on
+            supervisor = getattr(runtime, "export_supervisor", None)
+            if supervisor is not None:
+                supervisor.begin_shutdown()
             restart = getattr(app.state, "background_restart", None)
             if restart is not None:
                 restart.cancel()

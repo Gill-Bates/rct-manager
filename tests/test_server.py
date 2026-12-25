@@ -821,6 +821,123 @@ async def test_shutdown_without_a_coordinator_still_exits():
     assert instance.should_exit and instance._drained and instance.restart_requested
 
 
+async def test_signal_handlers_are_restored_when_serving_fails():
+    instance = GracefulServer(uvicorn.Config(lambda *args: None), SimpleNamespace(shutdown=None))
+    original = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    with pytest.raises(RuntimeError, match="listener failed"), instance.capture_signals():
+        assert all(signal.getsignal(sig) != original[sig] for sig in original)
+        raise RuntimeError("listener failed")
+    assert {sig: signal.getsignal(sig) for sig in original} == original
+
+
+@pytest.mark.parametrize("returns", [False, True])
+async def test_export_watchdog_recovers_after_failure_and_stops_without_restart(monkeypatch, returns):
+    from gillbates_watchdog import AlertKind, ServiceState, ServiceSupervisor, SupervisionPolicy
+
+    from app.api import app_factory
+    from app.export import pusher
+    from tests.conftest import ManualClock
+
+    clock = ManualClock()
+    degraded, restarted, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    starts = 0
+
+    class Exporter:
+        def __init__(self, *args):
+            pass
+
+        async def run(self):
+            nonlocal starts
+            starts += 1
+            if starts == 1:
+                if returns:
+                    return
+                raise RuntimeError("export failed")
+            restarted.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleaned.set()
+
+    def supervisor(**kwargs):
+        return ServiceSupervisor(
+            SupervisionPolicy(crash_limit=1, degraded_retry=1, jitter=0),
+            notifier=lambda alert: degraded.set() if alert.kind is AlertKind.DEGRADED else None,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(pusher, "PushExporter", Exporter)
+    monkeypatch.setattr(app_factory, "ServiceSupervisor", supervisor)
+    runtime = SimpleNamespace(clock=clock, settings=object(), shutdown=None, export_supervisor=None)
+    parts = app_factory._Parts(exporter=object())
+    task = asyncio.create_task(app_factory._export_loop(runtime, parts))
+    try:
+        async with asyncio.timeout(5):
+            await degraded.wait()
+            owner = runtime.export_supervisor
+            status = owner.snapshot()["metrics-export"]
+            assert status.state is ServiceState.DEGRADED and status.crashes_total == 1
+            assert status.last_exception_type == ("ServiceExitedError" if returns else "RuntimeError")
+            assert not parts.service.export_enabled
+            clock.advance(1)
+            await restarted.wait()
+            assert parts.service.export_enabled and starts == 2
+            server = GracefulServer(uvicorn.Config(lambda *args: None), runtime)
+            server.request_restart()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert cleaned.is_set() and not parts.service.export_enabled
+            assert owner.snapshot()["metrics-export"].state is ServiceState.STOPPED
+            assert runtime.export_supervisor is None and starts == 2
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_export_cancellation_waits_for_cleanup_before_releasing_ownership(monkeypatch):
+    from gillbates_watchdog import ServiceState
+
+    from app.api import app_factory
+    from app.core.clock import SystemClock
+    from app.export import pusher
+
+    started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class Exporter:
+        def __init__(self, *args):
+            pass
+
+        async def run(self):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleaning.set()
+                await release.wait()
+
+    monkeypatch.setattr(pusher, "PushExporter", Exporter)
+    runtime = SimpleNamespace(clock=SystemClock(), settings=object(), export_supervisor=None)
+    parts = app_factory._Parts(exporter=object())
+    task = asyncio.create_task(app_factory._export_loop(runtime, parts))
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+            owner = runtime.export_supervisor
+            task.cancel()
+            await cleaning.wait()
+            assert not task.done() and runtime.export_supervisor is owner
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert runtime.export_supervisor is None and not parts.service.export_enabled
+            assert owner.snapshot()["metrics-export"].state is ServiceState.STOPPED
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_cancelled_password_read_is_drained_before_store_close(monkeypatch):
     resources = _startup_resources(monkeypatch)
     entered, released = asyncio.Event(), threading.Event()

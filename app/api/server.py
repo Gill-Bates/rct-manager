@@ -8,14 +8,18 @@
 """Uvicorn runner that drives the application shutdown before the HTTP listener closes (Requirement 27.7)."""
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import signal
 import socket
+import threading
+from collections.abc import Iterator
 from types import FrameType
 
 import uvicorn
 from fastapi import FastAPI
+from gillbates_shutdown_handler import install_loop_handlers
 
 from app.api.restart import container_ip as _container_ip
 from app.api.restart import in_container as _in_container
@@ -48,6 +52,20 @@ class GracefulServer(uvicorn.Server):
         self._drain_requested = True
         self._start_drain()
 
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        restore = install_loop_handlers(asyncio.get_running_loop(), self._signal_received)
+        try:
+            yield
+        finally:
+            restore()
+
+    def _signal_received(self, sig: int) -> None:
+        self.handle_exit(sig, None)
+
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
         # Not calling super() keeps uvicorn from re-raising the signal after a clean exit (exit code 0).
         if self._drained:
@@ -66,6 +84,9 @@ class GracefulServer(uvicorn.Server):
         self._loop.call_soon_threadsafe(self._start_drain)
 
     def _start_drain(self) -> None:
+        supervisor = getattr(self._runtime, "export_supervisor", None)
+        if supervisor is not None:
+            supervisor.begin_shutdown()
         # Keep a reference: the loop holds tasks weakly and could drop the drain mid-flight.
         if self._runtime.shutdown is not None:
             self._drain = asyncio.get_running_loop().create_task(self._run_drain())

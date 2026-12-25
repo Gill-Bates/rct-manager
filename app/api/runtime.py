@@ -14,6 +14,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 from gillbates_rct_protocol.catalog.base import MetricCatalog
+from gillbates_watchdog import ServiceSupervisor
 
 from app.api.models import DeviceReadiness
 from app.core.clock import Clock
@@ -62,6 +63,7 @@ class Runtime:
     # root so routers need not import the vendor adapter that defines them.
     dispatch_control_registers: frozenset[str] = frozenset()
     export_task: asyncio.Task | None = None  # the running push-exporter task; an explicit handle (not list position)
+    export_supervisor: ServiceSupervisor | None = None
     # Set when a device reconfiguration failed after the old graph was torn down: the live graph is
     # then partial, so readiness must not report the service as healthy.
     graph_failed: bool = False
