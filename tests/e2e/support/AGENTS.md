@@ -8,7 +8,7 @@
 
 - `fixtures.mjs` exports the Playwright test/expect fixtures, gateway modes and authenticated pages.
 - `gateway.mjs` starts/stops gateways and seeds admin state.
-- `fresh.mjs` supports fresh-page work; `dashboard.mjs` supports dashboard interactions.
+- `fresh.mjs` isolates gateways for stateful specs; `dashboard.mjs` supports dashboard interactions.
 - `energy-mocks.mjs` and `energy-setup.mjs` support energy-specific scenarios.
 - `settle.mjs` waits for fonts and stable layout; `timing.mjs` supports timing scenarios.
 - `problems.mjs` collects browser problems for owning specs.

@@ -6,7 +6,7 @@
 
 ## Entry files
 
-- `health.py`: token-free health and readiness responses.
+- `health.py`: token-free liveness and authenticated device-readiness responses.
 - `values.py`: single and batch metric reads.
 - `writes.py`: metric writes and device actions.
 - `energy.py`: Energy Manager status and commands.

@@ -18,7 +18,7 @@
 - Keep socket opening in the endpoint and writes/drains behind the send gate.
 - Preserve one transaction per connection, minimum send pauses and arrival-time classification.
 - Do not drain buffers wholesale or match responses using value magnitude.
-- Retain bounded reconnect, endpoint lock and shutdown abort semantics.
+- Retain reconnect, endpoint lock and shutdown abort semantics.
 
 ## Owning tests
 

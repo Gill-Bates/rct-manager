@@ -8,6 +8,7 @@
 
 - `playwright.config.mjs` discovers the local spec files and selects browser/theme projects.
 - `support/fixtures.mjs` owns the worker gateway and fresh authenticated page fixtures.
+- `support/fresh.mjs` gives stateful specs their own gateway instead of mutating the shared worker instance.
 - `support/gateway.mjs`, `run_server.py` and `fake_inverter.py` provide isolated simulated services.
 - `admin_flow.mjs` and `harness.mjs` are existing standalone-driver support, not the Playwright config.
 - `admin-settings-form.spec.mjs`, `admin-auth.spec.mjs` and `listener-restart.spec.mjs` own those workflows.
