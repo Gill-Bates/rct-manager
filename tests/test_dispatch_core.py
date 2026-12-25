@@ -8,6 +8,7 @@
 """Battery dispatch strategies, persistence and state-machine safety invariants."""
 
 import asyncio
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -1005,7 +1006,9 @@ async def test_guard_raw_write_refuses_when_dispatch_owns_the_device(tmp_path: P
             raise AssertionError("the guarded write must never run while dispatch owns the device")
 
 
-async def test_guard_raw_write_holds_the_lock_so_a_submit_cannot_interleave(tmp_path: Path) -> None:
+async def test_guard_raw_write_holds_the_lock_so_a_submit_cannot_interleave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """TOCTOU: the ownership check and the raw write are one critical section. While a raw write runs
     inside guard_raw_write (device idle, so it is permitted), a concurrent submit() for the same
     device must block on the per-device lock until the write's block exits — it cannot start and
@@ -1014,8 +1017,34 @@ async def test_guard_raw_write_holds_the_lock_so_a_submit_cannot_interleave(tmp_
     clock = ManualClock()
     gateway = FakeDispatchGateway(clock)
     dispatch = controller(tmp_path, clock, gateway)
+    # This checks lock ordering, not the latency of the eleven FULL-sync apply commits.
+    saved: DispatchRecord | None = None
+
+    async def get(device_id: str) -> DispatchRecord:
+        return deepcopy(saved) if saved is not None else DispatchRecord(device_id)
+
+    async def put(record: DispatchRecord) -> None:
+        nonlocal saved
+        if saved is not None and saved.record_version != record.record_version:
+            raise RuntimeError("stale dispatch record")
+        saved = deepcopy(record)
+        saved.record_version += 1
+        record.record_version = saved.record_version
+
+    monkeypatch.setattr(dispatch, "_get", get)
+    monkeypatch.setattr(dispatch, "_put", put)
     inside = asyncio.Event()
     release = asyncio.Event()
+    submitting = asyncio.Event()
+    lock = dispatch._lock("main")
+    acquire = lock.acquire
+
+    async def acquire_lock() -> bool:
+        if lock.locked():
+            submitting.set()
+        return await acquire()
+
+    monkeypatch.setattr(lock, "acquire", acquire_lock)
 
     async def raw_write() -> None:
         async with dispatch.guard_raw_write("main"):  # device is idle: permitted
@@ -1023,18 +1052,29 @@ async def test_guard_raw_write_holds_the_lock_so_a_submit_cannot_interleave(tmp_
             await release.wait()  # hold the lock across the "write"
 
     writer = asyncio.create_task(raw_write())
-    await asyncio.wait_for(inside.wait(), 2)
-    submit = asyncio.create_task(
-        dispatch.submit("main", DispatchCommand(DispatchMode.CHARGE_FROM_GRID, 80, 2000, clock.now() + timedelta(hours=1)))
-    )
-    # The submit cannot make progress while the raw write holds the lock: no dispatch write happens.
-    await asyncio.sleep(0)
-    assert not submit.done()
-    assert not any(call[0] in ("control", "setpoint", "soc_target", "grid_charge") for call in gateway.calls)
-    release.set()
-    await writer
-    status = await asyncio.wait_for(submit, 2)
-    assert status.state is DispatchState.CHARGING  # the submit proceeds once the lock is free
+    submit = None
+    try:
+        await asyncio.wait_for(inside.wait(), 2)
+        submit = asyncio.create_task(
+            dispatch.submit(
+                "main", DispatchCommand(DispatchMode.CHARGE_FROM_GRID, 80, 2000, clock.now() + timedelta(hours=1))
+            )
+        )
+        # Observe submit at the actual lock acquisition, not after an arbitrary scheduler yield.
+        await asyncio.wait_for(submitting.wait(), 2)
+        assert not submit.done()
+        assert not any(call[0] in ("control", "setpoint", "soc_target", "grid_charge") for call in gateway.calls)
+        release.set()
+        await writer
+        status = await asyncio.wait_for(submit, 2)
+        assert status.state is DispatchState.CHARGING  # the submit proceeds once the lock is free
+    finally:
+        release.set()
+        tasks = [writer] if submit is None else [writer, submit]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_submit_refuses_the_first_setpoint_when_control_telemetry_is_stale(tmp_path: Path) -> None:

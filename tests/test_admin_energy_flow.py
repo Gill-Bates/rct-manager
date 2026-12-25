@@ -28,7 +28,12 @@ PASSWORD = "replacement-test-password"
 SECRET = "s" * 48
 FLOW_KEYS = ("pv_power_w", "grid_power_w", "house_load_w", "battery_power_w", "battery_soc_percent")
 FLOW_METRIC_NAMES = (
-    "battery_soc", "grid_power", "battery_power", "household_load_power", "solar_a_power", "solar_b_power",
+    "battery_soc",
+    "grid_power",
+    "battery_power",
+    "household_load_power",
+    "solar_a_power",
+    "solar_b_power",
 )
 
 
@@ -67,9 +72,11 @@ def seed_flow_payloads(harness) -> None:
 
 
 async def fill_cache(harness) -> None:
-    """Reads through the public API's own token store, which is independent of the admin store."""
+    """Refresh seeded values instead of reusing cache entries from startup traffic."""
     for name in FLOW_METRIC_NAMES:
-        filled = await harness.client.get(f"/api/v1/devices/main/metrics/{name}", headers=PUBLIC_READER)
+        filled = await harness.client.get(
+            f"/api/v1/devices/main/metrics/{name}", params={"fresh": "true"}, headers=PUBLIC_READER
+        )
         assert filled.status_code == 200, filled.text
 
 
@@ -83,8 +90,10 @@ async def fetch_devices(harness, headers: dict) -> list[dict]:
 async def test_energy_flow_present_and_correctly_signed_with_fresh_readings(tmp_path: Path):
     settings, headers = bootstrapped_settings(tmp_path)
     async with running_app(settings) as harness:
+        # Startup traffic can already have cached the fake device's default values.
+        await fill_cache(harness)
         seed_flow_payloads(harness)
-        await fill_cache(harness)  # one ordinary read per figure fills the projection's cache
+        await fill_cache(harness)
 
         devices = await fetch_devices(harness, headers)
         main = next(d for d in devices if d["id"] == "main")
