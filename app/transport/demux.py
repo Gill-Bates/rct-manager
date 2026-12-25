@@ -2,6 +2,7 @@
 #
 # app/transport/demux.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Frame classification: transaction response, periodic value or unexpected frame."""
@@ -11,9 +12,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app.config import DeviceKey
-from app.protocol.frames import Frame
-from app.protocol.types import Command, FrameKind
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command, FrameKind
+
+from app.core.config import DeviceKey
 from app.transport.counters import EndpointCounters
 
 log = logging.getLogger(__name__)

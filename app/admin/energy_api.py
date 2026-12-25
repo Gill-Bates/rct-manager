@@ -2,6 +2,7 @@
 #
 # app/admin/energy_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Admin API for the Energy Manager (design 2.8).
@@ -28,6 +29,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from gillbates_rct_protocol.catalog.base import is_numeric
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from app.admin.api import (
@@ -36,7 +38,9 @@ from app.admin.api import (
     _battery_tower_present,
     _csrf,
     require_admin,
+    second_tower_confirmed,
 )
+from app.admin.api import _store as _admin_store_or_503
 from app.admin.consumption_backfill import WINDOW_DAYS as CONSUMPTION_WINDOW_DAYS
 from app.admin.consumption_backfill import load_daily_consumption, resolve_zone
 from app.admin.dispatch_api import (
@@ -58,7 +62,13 @@ from app.admin.forecast_refresh import (
     spot_refresh_plan,
 )
 from app.api.routers.energy import EnergyCommandBody, EnergyStatusResponse
-from app.catalog.base import is_numeric
+from app.core.errors import DeviceApiError, DeviceUnreachable
+from app.core.limits import (
+    MAX_POWER_W,
+    MAX_USABLE_CAPACITY_WH,
+    TARGET_SOC_MAX_PERCENT,
+    TARGET_SOC_MIN_PERCENT,
+)
 from app.dispatch.battery_facts import resolve_device_battery_facts
 from app.dispatch.capabilities import (
     REGISTER_BYTE_WIDTH_MAX,
@@ -80,16 +90,9 @@ from app.dispatch.store import DispatchStore
 from app.energy.base import EnergyAdminPort
 from app.energy.models import ADMIN_ACTOR, EnergyAction, EnergyCommand, EnergyMode
 from app.energy.soc_window import effective_target_window
-from app.errors import DeviceApiError, DeviceUnreachable
 from app.gateway.base import DeviceState
 from app.gateway.cache import CacheFreshness
 from app.gateway.rct_history import MIN_COMMISSIONING_DATE
-from app.limits import (
-    MAX_POWER_W,
-    MAX_USABLE_CAPACITY_WH,
-    TARGET_SOC_MAX_PERCENT,
-    TARGET_SOC_MIN_PERCENT,
-)
 from app.optimizer.adapters import (
     DryRunInputs,
     EnergyReadingsBatteryStateProvider,
@@ -105,7 +108,6 @@ from app.optimizer.models import (
     EnergyPlan,
     PlanPolicy,
     SolarForecast,
-    SolarForecastInterval,
 )
 from app.optimizer.planner import PlanParameters
 from app.optimizer.replan import DEFAULT_REPLAN_THRESHOLDS, TRIGGER_DESCRIPTIONS
@@ -141,8 +143,6 @@ def _require_admin_sensitive_read(request: Request) -> dict | None:
     # The energy device listing exposes the write allowlist (approved/required_write_names), the
     # raw CapabilityName values, reject_detail and verification evidence. That is sensitive like
     # the settings read, so it needs read/write and is denied to a read-only PAT (SEC-04).
-    from app.admin.api import require_admin
-
     return require_admin(request, sensitive=True)
 
 
@@ -192,7 +192,7 @@ class SocTargetPolicyView(BaseModel):
     note: str | None
 
     @classmethod
-    def from_domain(cls, policy: SocTargetPolicy) -> "SocTargetPolicyView":
+    def from_domain(cls, policy: SocTargetPolicy) -> SocTargetPolicyView:
         return cls(
             mode=policy.mode,
             below_margin_percent=policy.below_margin_percent,
@@ -215,6 +215,7 @@ class CapabilityView(BaseModel):
     verified_device_model: str | None
     verified_firmware: str | None
     soc_strategy_external_code: int | None
+    soc_target_unit: Literal["ratio", "percent"] | None
     enum_byte_width: int | None
     bool_byte_width: int | None
     battery_discharge_positive: bool
@@ -265,7 +266,7 @@ class AdminEnergyDeviceStatus(EnergyStatusResponse):
         bool  # the global write switch; the checklist's write access needs it
     )
     host: str
-    connected: bool  # the inverter answers (state ok or degraded)
+    connected: bool  # the latest heartbeat succeeded (DeviceState.OK only)
     connection_state: str
     gates: list[GateView]
     soc_target_policy: SocTargetPolicyView
@@ -413,6 +414,7 @@ async def _admin_status(request: Request, device_id: str) -> AdminEnergyDeviceSt
                 verified_device_model=record.verified_device_model,
                 verified_firmware=record.verified_firmware,
                 soc_strategy_external_code=record.soc_strategy_external_code,
+                soc_target_unit=record.soc_target_unit if record.name is CapabilityName.WRITE_PATH else None,
                 enum_byte_width=record.enum_byte_width,
                 bool_byte_width=record.bool_byte_width,
                 battery_discharge_positive=record.battery_discharge_positive,
@@ -624,17 +626,16 @@ async def delete_hardware_verification(
     del admin
     _device_or_404(request, device_id)
     dispatch = _dispatch_or_503(request)
-    current = {record.name: record for record in dispatch.capabilities(device_id)}
-    revoked = [
-        replace(
-            current[name],
-            status=CapabilityStatus.UNVERIFIED,
-            verified_at=None,
-            verified_by=None,
-        )
-        for name in _VERIFIED_CAPABILITIES
-    ]
     async with verification_write_lock(request, device_id):
+        current = {record.name: record for record in dispatch.capabilities(device_id)}
+        revoked = [
+            replace(current[name], status=CapabilityStatus.UNVERIFIED, verified_at=None, verified_by=None)
+            for name in _VERIFIED_CAPABILITIES
+        ]
+        try:
+            await dispatch.set_capabilities(device_id, revoked)
+        except CapabilityConflict as exc:
+            raise _conflict(exc) from exc
         store = getattr(request.app.state, "admin_store", None)
         if store is not None:
             from app.admin.energy_verification import (
@@ -643,15 +644,14 @@ async def delete_hardware_verification(
             )
 
             await asyncio.to_thread(store.put, AUTO_PAUSE_KEY_PREFIX + device_id, True)
-            request.app.state.energy_verification_status[device_id] = (
+            statuses = getattr(request.app.state, "energy_verification_status", None)
+            if statuses is None:
+                statuses = request.app.state.energy_verification_status = {}
+            statuses[device_id] = (
                 AutomaticVerificationStatus(
                     "blocked", "Automatic verification was paused by an Expert."
                 )
             )
-        try:
-            await dispatch.set_capabilities(device_id, revoked)
-        except CapabilityConflict as exc:
-            raise _conflict(exc) from exc
     log.warning(
         "Energy hardware verification revoked: device=%s admin=%s",
         device_id,
@@ -705,21 +705,8 @@ async def put_soc_target_policy(
 #
 # A separate configuration domain next to the inverter control above: the spot-market provider is a
 # read-only data source for a future tariff engine and never writes a register. These routes only
-# read/write the persisted configuration and run a one-off preview fetch; they touch neither the
+# read/write the persisted configuration and project the stored preview; they touch neither the
 # EnergyManager nor the dispatch layer, so an external API failure cannot affect inverter control.
-
-
-def _admin_store_or_503(request: Request):
-    """The admin store, or HTTP 503 when administration is not configured.
-
-    Single source for the spot-market, weather and commissioning routes, which all persist through
-    the same admin store: the "store present, else 503" rule must have one definition, not one per
-    data domain.
-    """
-    store = getattr(request.app.state, "admin_store", None)
-    if store is None:
-        raise HTTPException(503, "Administration is unavailable")
-    return store
 
 
 def _signal_forecast_refresh(request: Request, event_name: str) -> None:
@@ -763,7 +750,7 @@ class FeeRegionView(BaseModel):
     label: str
 
     @classmethod
-    def from_domain(cls, region: FeeRegion) -> "FeeRegionView":
+    def from_domain(cls, region: FeeRegion) -> FeeRegionView:
         return cls(code=region.code, label=region.label)
 
 
@@ -783,7 +770,7 @@ class SpotMarketConfigView(BaseModel):
     price_unit: PriceUnit  # the source unit the provider reports, read-only in the UI
 
     @classmethod
-    def from_domain(cls, config: SpotMarketConfig) -> "SpotMarketConfigView":
+    def from_domain(cls, config: SpotMarketConfig) -> SpotMarketConfigView:
         return cls(
             enabled=config.enabled,
             provider=config.provider,
@@ -928,8 +915,8 @@ def _preview_from_snapshot(
     current = next(
         (
             item
-            for item in summary
-            if item.start <= (now or snapshot.fetched_at) < item.end
+            for item in (*yesterday_series, *today_series, *next_day_series)
+            if item.start <= (now or today.fetched_at) < item.end
         ),
         None,
     )
@@ -951,7 +938,7 @@ def _preview_zone(*snapshots: SpotPriceSnapshot | None) -> ZoneInfo:
         if snapshot is not None and snapshot.timezone:
             try:
                 return ZoneInfo(snapshot.timezone)
-            except (ValueError, ZoneInfoNotFoundError):
+            except (ValueError, ZoneInfoNotFoundError, OSError):
                 continue
     return ZoneInfo("UTC")
 
@@ -1063,28 +1050,7 @@ def _spot_preview_from_rows(
 def _spot_snapshot_from_rows(
     config: SpotMarketConfig, rows: list[dict]
 ) -> SpotPriceSnapshot | None:
-    if not rows:
-        return None
-    return SpotPriceSnapshot(
-        provider=config.provider,
-        bidding_zone=config.bidding_zone,
-        currency=ENERGY_CHARTS_CURRENCY,
-        fetched_at=max(datetime.fromisoformat(row["fetched_at"]) for row in rows),
-        timezone=rows[0]["timezone"],
-        intervals=tuple(
-            sorted(
-                (
-                    SpotPriceInterval(
-                        start=datetime.fromisoformat(row["interval_start"]),
-                        end=datetime.fromisoformat(row["interval_end"]),
-                        price_eur_per_kwh=Decimal(str(row["price_eur_per_kwh"])),
-                    )
-                    for row in rows
-                ),
-                key=lambda item: item.start,
-            )
-        ),
-    )
+    return spot_snapshot_from_rows(config, rows)
 
 
 def _spot_dashboard_view(
@@ -1253,24 +1219,7 @@ def _solar_dashboard_view(
 
 
 def _solar_forecast_from_rows(rows: list[dict]) -> SolarForecast | None:
-    if not rows:
-        return None
-    return SolarForecast(
-        created_at=max(datetime.fromisoformat(row["fetched_at"]) for row in rows),
-        intervals=tuple(
-            sorted(
-                (
-                    SolarForecastInterval(
-                        start=datetime.fromisoformat(row["interval_start"]),
-                        end=datetime.fromisoformat(row["interval_end"]),
-                        energy_wh=float(row["energy_wh"]),
-                    )
-                    for row in rows
-                ),
-                key=lambda item: item.start,
-            )
-        ),
-    )
+    return solar_forecast_from_rows(rows)
 
 
 @router.get("/dashboard-forecast")
@@ -1288,7 +1237,7 @@ async def dashboard_forecast(
         raise HTTPException(422, "Duplicate forecast selection")
     store = _admin_store_or_503(request)
     now = request.app.state.runtime.clock.now()
-    config = request.app.state.spotmarket_config
+    config = getattr(request.app.state, "spotmarket_config", None) or SpotMarketConfig()
     requested = set(include)
     result = {}
     if requested & {"spot_current", "spot_day_ahead"}:
@@ -1556,7 +1505,7 @@ class WeatherConfigView(BaseModel):
     @classmethod
     def from_domain(
         cls, config: WeatherConfig, *, location_attribution: str | None = None
-    ) -> "WeatherConfigView":
+    ) -> WeatherConfigView:
         meta_kwargs: dict = {
             "source": _SOLAR_SOURCE,
             "azimuth_convention": "0° = south, -90° = east, +90° = west, ±180° = north",
@@ -1636,7 +1585,7 @@ class WeatherLocationView(BaseModel):
     postal_code: str | None = None
 
     @classmethod
-    def from_domain(cls, result: GeocodingResult) -> "WeatherLocationView":
+    def from_domain(cls, result: GeocodingResult) -> WeatherLocationView:
         return cls(
             name=result.name,
             latitude=result.latitude,
@@ -1888,7 +1837,8 @@ async def put_weather_config(
         "Weather configuration saved: provider=%s enabled=%s admin=%s",
         config.provider.value, config.enabled, _ADMIN_ACTOR,
     )  # fmt: skip
-    return WeatherConfigView.from_domain(config)
+    geocoder = getattr(request.app.state, "solar_geocoder", None)
+    return WeatherConfigView.from_domain(config, location_attribution=getattr(geocoder, "location_attribution", None))
 
 
 @router.post("/weather/preview")
@@ -1918,13 +1868,8 @@ async def preview_weather(
         # than a 422 the operator sees while still filling the form. Any other validation error
         # (out of range, unknown provider, extra field) stays a structured 422.
         if _weather_incomplete_fields(exc):
-            provider = (
-                body.provider
-                if isinstance(body.provider, WeatherProvider)
-                else WeatherProvider.OPEN_METEO
-            )
             return WeatherPreviewView(
-                provider=provider,
+                provider=body.provider,
                 source=_SOLAR_SOURCE,
                 status="disabled",
                 timezone=None,
@@ -2607,7 +2552,7 @@ async def put_battery_commissioning(
         <= runtime.clock.now().astimezone(UTC).date()
     ):
         raise HTTPException(
-            422, "The commissioning date must lie between 2010-01-01 and today"
+            422, f"The commissioning date must lie between {MIN_COMMISSIONING_DATE.isoformat()} and today"
         )
     store = _admin_store_or_503(request)
     moment = datetime(
@@ -2670,13 +2615,7 @@ async def refresh_battery_characterization(
     ):
         raise HTTPException(422, "Unknown or duplicate battery characterization metric")
     runtime = request.app.state.runtime
-    second_report = _battery_module_report(runtime, device_id, "battery_placeholder_0")
-    second_tower_present = _battery_tower_present(
-        runtime,
-        device_id,
-        "battery_placeholder_0",
-        second_report["populated_module_slots"],
-    )
+    second_tower_present = second_tower_confirmed(runtime, device_id)
     for name in body.names:
         if name.startswith("battery_placeholder_0_") and not second_tower_present:
             continue
@@ -2863,7 +2802,9 @@ async def get_dynamic_plan(
         getattr(getattr(request.app.state, "weather_config", None), "timezone", None)
         or "UTC"
     )
-    today_date = now.astimezone(ZoneInfo(site_zone)).date()
+    zone = resolve_zone(site_zone)
+    site_zone = zone.key
+    today_date = now.astimezone(zone).date()
     tomorrow_date = today_date + timedelta(days=1)
     if runtime.energy is None or not runtime.energy.device_energy_active(device_id):
         # Off (also: no stored mode) is operational rest: read no input and run no optimizer.
@@ -2974,25 +2915,25 @@ async def get_dynamic_plan(
     plan = result.plan if result.status is PlanStatus.OK else None
     # The planner merges equal neighbours into runs; a run across midnight belongs to both days.
     slot_views = (
-        _split_at_local_midnight(_plan_slot_views(plan), ZoneInfo(site_zone))
+        _split_at_local_midnight(_plan_slot_views(plan), zone)
         if plan is not None
         else []
     )
     today_slots = [
         slot
         for slot in slot_views
-        if slot.start.astimezone(ZoneInfo(site_zone)).date() == today_date
+        if slot.start.astimezone(zone).date() == today_date
     ]
     tomorrow_slots = [
         slot
         for slot in slot_views
-        if slot.start.astimezone(ZoneInfo(site_zone)).date() == tomorrow_date
+        if slot.start.astimezone(zone).date() == tomorrow_date
     ]
     tomorrow_end = datetime.combine(
-        tomorrow_date + timedelta(days=1), datetime.min.time(), ZoneInfo(site_zone)
+        tomorrow_date + timedelta(days=1), datetime.min.time(), zone
     )
     today_end = datetime.combine(
-        tomorrow_date, datetime.min.time(), ZoneInfo(site_zone)
+        tomorrow_date, datetime.min.time(), zone
     )
     today_complete = bool(today_slots) and today_slots[-1].end >= today_end
     tomorrow_complete = bool(tomorrow_slots) and tomorrow_slots[-1].end >= tomorrow_end

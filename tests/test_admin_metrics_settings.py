@@ -2,6 +2,7 @@
 #
 # tests/test_admin_metrics_settings.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Prometheus administration settings apply live, without a server restart."""
@@ -10,7 +11,7 @@ import httpx
 import pytest
 
 from app.api.app_factory import create_app
-from app.config import Settings
+from app.core.config import Settings
 from tests.api_helpers import admin_session_headers
 
 
@@ -135,7 +136,7 @@ async def test_existing_install_keeps_the_persisted_scrape_endpoint_enabled(tmp_
 
 @pytest.mark.asyncio
 async def test_device_heading_prefers_display_name_then_reported_name_then_id(tmp_path):
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
 
     settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db",
                         devices=[DeviceEntry(device_id="main", host="192.0.2.10", port=8899)])
@@ -180,7 +181,7 @@ async def test_device_heading_prefers_display_name_then_reported_name_then_id(tm
 async def test_a_device_without_a_display_name_uses_the_reported_name(tmp_path):
     """Fresh install: with no legacy display-name repair, a device left without a display_name
     shows the inverter-reported name, and an operator-set name is kept across a restart."""
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
 
     settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db",
                         devices=[DeviceEntry(device_id="main", host="10.40.0.188", port=8899)])

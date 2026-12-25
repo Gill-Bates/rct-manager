@@ -2,6 +2,7 @@
 #
 # tests/test_structure_smoke.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Structural smoke tests of the ownership and security boundaries (task 9.5)."""
@@ -12,7 +13,7 @@ import re
 import socket
 from pathlib import Path
 
-from app.config import EndpointKey
+from app.core.config import EndpointKey
 from app.transport.endpoint import EndpointConfig, TransportEndpoint
 from tests.conftest import AutoClock
 

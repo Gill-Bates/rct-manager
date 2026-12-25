@@ -2,6 +2,7 @@
 #
 # tests/test_contract_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Properties 9, 10, 12 and 13: neutral contract, error contract, no device load for rejected requests."""
@@ -15,12 +16,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.api.problems import ErrorCode
-from app.catalog.registry import RegistryCatalog
-from app.config import Settings
+from app.core.config import Settings
 from app.scheduling.shutdown import ShutdownPhase, ShutdownPlan
 from app.transport.endpoint import LockReason
 from tests.api_helpers import (

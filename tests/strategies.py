@@ -2,14 +2,14 @@
 #
 # tests/strategies.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Hypothesis strategies shared by the protocol property tests."""
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import LONG_COMMANDS, PLANT_BIT, Command
 from hypothesis import strategies as st
-
-from app.protocol.frames import Frame
-from app.protocol.types import LONG_COMMANDS, PLANT_BIT, Command
 
 
 @st.composite

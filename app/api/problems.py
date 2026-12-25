@@ -2,6 +2,7 @@
 #
 # app/api/problems.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Problem_Details per RFC 9457 and the mapping from internal errors to error keys (Requirement 25)."""
@@ -15,13 +16,13 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.models import DeviceReadiness, MetricError
 from app.api.write_surface import is_write_path
-from app.errors import DeviceApiError, DeviceTimeout, DeviceUnreachable, ProtocolError
-from app.protocol.values import ScalarValue
+from app.core.errors import DeviceApiError, DeviceTimeout, DeviceUnreachable, ProtocolError
 
 log = logging.getLogger(__name__)
 
@@ -269,7 +270,7 @@ _TEXT: dict[ErrorCode, tuple[str, str]] = {
     ),
     E.DISPATCH_CAPABILITY_CONFLICT: (
         "Dispatch capability conflict",
-        "The capability has an active operation; retry with force to withdraw it anyway.",
+        "The capability has an active operation; stop the operation before withdrawing it.",
     ),
     E.DISPATCH_REGISTER_LOCKED: (
         "Register controlled by dispatch",

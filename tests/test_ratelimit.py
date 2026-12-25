@@ -2,6 +2,7 @@
 #
 # tests/test_ratelimit.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Rate limiter: thread safety and fail-closed auth-failure overflow."""
@@ -13,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.errors import RateLimited
+from app.core.errors import RateLimited
 from app.security.ratelimit import (
     MAX_KEYS,
     AuthFailureTracker,

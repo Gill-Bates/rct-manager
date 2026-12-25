@@ -2,6 +2,7 @@
 #
 # app/transport/send_gate.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Single choke point for outgoing request frames; owns the pause and the Commit_Point."""
@@ -10,7 +11,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from app.clock import Clock
+from app.core.clock import Clock
 from app.transport.types import SendOutcome
 
 

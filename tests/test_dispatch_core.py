@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_core.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery dispatch strategies, persistence and state-machine safety invariants."""
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import (
     CapabilityName,
     CapabilityRecord,
@@ -43,7 +45,6 @@ from app.dispatch.models import (
 from app.dispatch.soc_policy import SocTargetPolicyRegistry
 from app.dispatch.store import DispatchStore
 from app.dispatch.strategy import calculate_setpoint
-from app.errors import DeviceApiError
 from app.gateway.base import WriteOutcome
 from app.gateway.conventions import RctSocTargetConvention
 from tests.conftest import ManualClock
@@ -1455,7 +1456,7 @@ def test_seed_default_fallback_gives_every_device_conservative_limits_only_when_
     """Basic mode needs no manual power limits: live dispatch seeds a default for a device without a
     record, an existing record wins, and the planning-only path still reports no limits."""
     from app.api.app_factory import _seed_limits
-    from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
+    from app.core.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 
     settings = _seed_settings(dispatch_max_charge_power_w=None, dispatch_max_discharge_power_w=None)
     assert _seed_limits(settings, {}) == {}

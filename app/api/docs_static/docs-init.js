@@ -1,6 +1,7 @@
 //
 // app/api/docs_static/docs-init.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Swagger UI bootstrap, served self-hosted so the /docs page keeps its default-src 'self' CSP

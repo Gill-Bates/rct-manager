@@ -2,6 +2,7 @@
 #
 # tests/test_admin_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Admin bootstrap, browser session, PAT and encrypted persistence behavior."""
@@ -22,7 +23,7 @@ from app.admin.api import _normalize_devices
 from app.admin.store import AdminStore
 from app.api.app_factory import create_app
 from app.api.server import first_start_banner
-from app.config import DEVICE_ID_PATTERN, MAX_DEVICES, DeviceEntry, Settings
+from app.core.config import DEVICE_ID_PATTERN, MAX_DEVICES, DeviceEntry, Settings
 
 
 def test_admin_host_rule_is_a_plausibility_check() -> None:
@@ -104,7 +105,7 @@ async def test_admin_first_login_change_and_pat(tmp_path):
         removed = await client.delete("/admin/api/tokens/" + made.json()["id"],
                                       headers={"X-CSRF-Token": csrf})
         assert removed.status_code == 200
-        from app.errors import AuthenticationError
+        from app.core.errors import AuthenticationError
 
         with pytest.raises(AuthenticationError):
             app.state.security.tokens.authenticate("Bearer " + token)
@@ -112,6 +113,38 @@ async def test_admin_first_login_change_and_pat(tmp_path):
     assert restarted.state.first_start_password is None
     assert restarted.state.runtime.exporter._exposed == []
     assert restarted.state.admin_desired_settings.influxdb_token.get_secret_value() == "private-influx-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fetch_site", "origin", "expected"),
+    [("same-origin", "https://testserver", 200), ("cross-site", "http://testserver", 403),
+     ("same-site", "http://testserver", 403), (None, "https://testserver", 403)],
+)
+async def test_login_csrf_prefers_sec_fetch_site_over_the_proxy_scheme(tmp_path, fetch_site, origin, expected):
+    settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
+    app = create_app(settings)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        csrf = (await client.get("/admin/api/session")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-CSRF-Token": csrf}
+        if fetch_site:
+            headers["Sec-Fetch-Site"] = fetch_site
+        response = await client.post("/admin/api/login", headers=headers,
+                                     json={"username": "admin", "password": app.state.first_start_password})
+    assert response.status_code == expected
+
+
+def test_unchanged_bootstrap_password_is_reissued_on_restart_until_it_is_changed(tmp_path):
+    settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
+    first = create_app(settings).state.first_start_password
+    second = create_app(settings).state.first_start_password
+    assert first and second and second != first
+    store = AdminStore(settings.admin_db_path, "s" * 48)
+    assert not store.verify_password("admin", first)
+    assert store.verify_password("admin", second)
+    assert store.change_password(second, "a much stronger password")
+    assert create_app(settings).state.first_start_password is None
+    assert store.verify_password("admin", "a much stronger password")
 
 
 @pytest.mark.asyncio
@@ -339,7 +372,7 @@ async def test_admin_writes_need_admin_session_or_read_write_pat(tmp_path, auth_
             ("enable_write_support", True), ("docs_public", True), ("devices", [{"host": "192.0.2.99", "port": 8899}]),
             ("influxdb_hostname", "attacker.example"), ("questdb_hostname", "attacker.example"),
             ("influxdb_token", "stolen"), ("questdb_password", "stolen"), ("db_type", "questdb"),
-            ("bind_port", 9999), ("log_level", "DEBUG"),
+            ("bind_port", 9999),
             ("questdb_retention_days", 1), ("questdb_raw_retention_days", 1),
         ):
             denied = await client.put("/admin/api/settings", json={key: value}, headers=bearer(write_pat))
@@ -366,7 +399,7 @@ def test_admin_password_minimum_is_eight_characters():
 
 def test_first_start_banner_prints_the_one_time_password():
     from app.api.server import first_start_banner
-    from app.config import Settings
+    from app.core.config import Settings
 
     text = first_start_banner(Settings(_env_file=None, bind_port=8123), "XnQ3!4wk")
     assert "XnQ3!4wk" in text  # the one-time password is shown directly on the console now
@@ -376,7 +409,7 @@ def test_first_start_banner_prints_the_one_time_password():
 
 
 @pytest.mark.asyncio
-async def test_server_prints_the_banner_before_startup_only_on_first_start(tmp_path, capsys):
+async def test_server_prints_a_fresh_banner_on_every_start_until_the_password_is_changed(tmp_path, capsys):
     import asyncio
     import socket
 
@@ -411,7 +444,15 @@ async def test_server_prints_the_banner_before_startup_only_on_first_start(tmp_p
     second_sock = socket.socket()
     second_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     second_sock.bind(("127.0.0.1", port))
-    assert "FIRST START" not in await run_once(second_sock)
+    second = await run_once(second_sock)
+    password = re.compile(r"One-time password:\s+(\S+)")
+    assert password.search(second).group(1) != password.search(first).group(1)
+    store = AdminStore(settings.admin_db_path, "s" * 48)
+    assert store.change_password(password.search(second).group(1), "a much stronger password")
+    third_sock = socket.socket()
+    third_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    third_sock.bind(("127.0.0.1", port))
+    assert "FIRST START" not in await run_once(third_sock)
 
 
 @pytest.mark.asyncio
@@ -569,7 +610,7 @@ async def test_a_busy_transition_rejects_a_parameter_selection_change_before_per
         store = app.state.admin_store
         exposed_before = store.get("exposed_names")
         # A selection that differs from the current one, chosen from the catalog's numeric entries.
-        from app.catalog.base import is_numeric
+        from gillbates_rct_protocol.catalog.base import is_numeric
 
         numeric = [entry.name for entry in app.state.runtime.catalog.entries() if is_numeric(entry.value_type)]
         new_selection = numeric[:1]
@@ -665,7 +706,7 @@ def test_secure_cookies_follow_behind_reverse_proxy_even_for_an_untrusted_peer()
 
 
 def test_stored_display_name_that_is_too_long_or_has_control_characters_still_loads():
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
 
     entry = DeviceEntry(device_id="main", host="10.0.0.1", display_name="x" * 100)
     assert entry.display_name == "x" * 64
@@ -698,7 +739,7 @@ def test_reconfigure_failures_are_reported_and_only_a_build_failure_rolls_back(b
     from fastapi import HTTPException
 
     from app.admin import api
-    from app.errors import ReconfigurationBuildError
+    from app.core.errors import ReconfigurationBuildError
 
     async def reconfigure():
         if behavior == "raise":
@@ -734,7 +775,7 @@ def test_reconfigure_timeout_defers_rollback_when_the_running_coroutine_fails_ro
     from fastapi import HTTPException
 
     from app.admin import api
-    from app.errors import ReconfigurationBuildError
+    from app.core.errors import ReconfigurationBuildError
 
     async def reconfigure():
         # Outlive the 0.05 s HTTP wait, then fail rollback-capable (old graph still live).
@@ -787,7 +828,7 @@ def test_enabling_the_metrics_endpoint_is_session_only_where_it_would_serve_with
     from types import SimpleNamespace
 
     from app.admin.api import _changed_session_only
-    from app.config import Settings
+    from app.core.config import Settings
 
     def request(**settings):
         desired = Settings(_env_file=None, hmac_secret="s" * 48, enable_metrics_endpoint=False, **settings)
@@ -801,6 +842,54 @@ def test_enabling_the_metrics_endpoint_is_session_only_where_it_would_serve_with
         "enable_metrics_endpoint", "metrics_require_token",
     }
     assert _changed_session_only(request(metrics_require_token=False), {"enable_metrics_endpoint": False}) == set()
+
+
+@pytest.mark.parametrize("enabled", [True, 1, "true", "1"])
+async def test_pat_cannot_enable_unprotected_metrics_with_coerced_boolean(tmp_path, enabled):
+    settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db",
+                        metrics_require_token=False, enable_metrics_endpoint=False)
+    app = create_app(settings)
+    _record, token = app.state.admin_store.create_token("test", "read/write", None)
+    before = app.state.admin_store.get("operator_settings")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        response = await client.put("/admin/api/settings", headers={"Authorization": f"Bearer {token}"},
+                                    json={"enable_metrics_endpoint": enabled})
+        assert response.status_code == 403
+    assert app.state.admin_store.get("operator_settings") == before
+    assert app.state.runtime.settings.enable_metrics_endpoint is False
+    app.state.admin_store.close()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_deferred_transition_callbacks_ignore_cancelled_futures_and_closed_loops(cancelled):
+    import asyncio
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from app.admin.api import _defer_devices_rollback, _defer_write_support_reconcile
+    from app.core.errors import ReconfigurationBuildError
+
+    future = Future()
+    loop = asyncio.new_event_loop()
+    if cancelled:
+        future.cancel()
+    else:
+        loop.close()
+        future.set_exception(ReconfigurationBuildError("build failed"))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        live_transition=future, loop=loop, admin_store=object()
+    )))
+    callbacks = []
+    future.add_done_callback = callbacks.append
+    settings = Settings(_env_file=None)
+    try:
+        _defer_devices_rollback(request, settings, settings)
+        _defer_write_support_reconcile(request, 1)
+        assert len(callbacks) == 2
+        for callback in callbacks:
+            callback(future)
+    finally:
+        loop.close()
 
 
 # --- Mandatory usage-disclaimer HTTP enforcement -----------------------------------------------

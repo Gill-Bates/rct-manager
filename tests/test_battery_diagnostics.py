@@ -2,6 +2,7 @@
 #
 # tests/test_battery_diagnostics.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The battery calibration evidence recorder: raster, sample identity, transitions, gaps and files."""
@@ -15,7 +16,7 @@ from types import SimpleNamespace
 
 from app.admin import battery_diagnostics as diag
 from app.admin.battery_diagnostics import BatteryDiagnosticsRecorder
-from app.errors import DeviceTimeout
+from app.core.errors import DeviceTimeout
 from app.gateway.base import DeviceState
 from app.gateway.cache import CacheEntry, CacheFreshness
 from tests.conftest import AutoClock, ManualClock
@@ -407,7 +408,9 @@ def test_the_recorder_reaches_no_planning_capacity_or_calibration_path():
         and ".calibration_sample(" not in source
         and "source_contract" not in source
     )
-    assert not [line for line in imports if "battery_inventory" in line], imports
+    assert [line for line in imports if "battery_inventory" in line] == [
+        "from app.gateway.battery_inventory import CALIBRATING_STATUS_BITS"
+    ], imports
 
 
 def test_calibration_registers_follow_their_cadences_without_topology_io(

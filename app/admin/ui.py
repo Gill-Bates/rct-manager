@@ -2,6 +2,7 @@
 #
 # app/admin/ui.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Server-rendered administration pages."""
@@ -22,12 +23,23 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import __build__, __version__
-from app.admin.api import admin_session
+from app.admin.api import _public_scheme, admin_session
+from app.core.limits import MAX_POWER_W, MAX_USABLE_CAPACITY_WH
 
 _log = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parent
 _TEMPLATES = Jinja2Templates(directory=str(_ROOT / "templates"))
-_PAGES = {"dashboard", "inverters", "tsdb", "prometheus", "tokens", "settings", "energy", "about"}
+NAV_ITEMS = (
+    ("dashboard", "Overview", "dashboard"),
+    ("inverters", "Inverters", "solar_power"),
+    ("energy", "Energy Manager", "bolt"),
+    ("tsdb", "TSDB", "storage"),
+    ("prometheus", "Prometheus", "monitoring"),
+    ("tokens", "API tokens", "key"),
+    ("settings", "Settings", "settings"),
+    ("about", "About", "info"),
+)
+_PAGES = {slug for slug, _, _ in NAV_ITEMS}
 _CHANGELOG = _ROOT.parent.parent / "CHANGELOG.md"
 _DEPENDENCIES = ("argon2-cffi", "cryptography", "fastapi", "jinja2", "pydantic", "pydantic-settings", "starlette", "uvicorn")
 # Allowed HTML tags/attrs for sanitizing the Markdown-rendered changelog.
@@ -66,7 +78,7 @@ def _page_headers(request: Request) -> dict[str, str]:
     elif not _HOST.fullmatch(host):
         return _HEADERS
     policy = _HEADERS["Content-Security-Policy"].replace(
-        "connect-src 'self';", f"connect-src 'self' {request.url.scheme}://{host}:*;"
+        "connect-src 'self';", f"connect-src 'self' {_public_scheme(request)}://{host}:*;"
     )
     return {**_HEADERS, "Content-Security-Policy": policy}
 
@@ -90,6 +102,9 @@ def _render(request: Request, template: str, context: dict):
         "app_version": __version__,
         "build_hash": __build__,
         "copyright_year": datetime.now(UTC).year,
+        "nav": NAV_ITEMS,
+        "max_power_kw": MAX_POWER_W / 1000,
+        "max_capacity_kwh": MAX_USABLE_CAPACITY_WH / 1000,
         **context,
     }
     return _TEMPLATES.TemplateResponse(
@@ -97,8 +112,7 @@ def _render(request: Request, template: str, context: dict):
     )
 
 
-def _destination(request: Request) -> str:
-    session = admin_session(request)
+def _destination(session: dict | None) -> str:
     if session is None:
         return "/login"
     if session.get("must_change_password"):
@@ -154,13 +168,13 @@ def install_ui(app: FastAPI) -> None:
 
     @app.get("/", include_in_schema=False)
     def index(request: Request) -> RedirectResponse:
-        return _redirect(_destination(request))
+        return _redirect(_destination(admin_session(request)))
 
     @app.get("/login", include_in_schema=False)
     def login(request: Request):
         session = admin_session(request)
         if session is not None:
-            return _redirect(_destination(request))
+            return _redirect(_destination(session))
         return _render(request, "login.html", {"page": "login"})
 
     @app.get("/change-password", include_in_schema=False)
@@ -174,12 +188,12 @@ def install_ui(app: FastAPI) -> None:
     def page(request: Request, page: str):
         if page not in _PAGES:
             return _redirect("/")
-        destination = _destination(request)
+        session = admin_session(request)
+        destination = _destination(session)
         if destination != "/ui/dashboard":
             return _redirect(destination)
         # While the mandatory disclaimer is unaccepted the dashboard is the only reachable page; it
         # hosts the non-dismissable modal, so a direct /ui/<page> cannot bypass it.
-        session = admin_session(request)
         if page != "dashboard" and session is not None and session.get("disclaimer_required"):
             return _redirect("/ui/dashboard")
         context = {"page": page}

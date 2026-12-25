@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-spot-market.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -214,10 +215,29 @@ async function initSpotMarket() {
     const field = event.target instanceof Element ? event.target.dataset.field : null;
     if (field && previewFields.has(field)) scheduleSpotMarketPreview();
   });
-  // One automatic read once the form and bidding-zone options are present; later reads are driven
-  // after a parameter change, never by a re-render; the background worker owns provider polling.
+  // Read the local projection only while this tab is visible; the background worker owns providers.
   scheduleSpotMarketPreview({ immediate: true });
-  window.setInterval(() => { if (!document.hidden) scheduleSpotMarketPreview({ immediate: true, resetRetry: false }); }, 60_000);
+  const timer = window.setInterval(() => { if (spotMarketPreviewVisible()) scheduleSpotMarketPreview({ immediate: true, resetRetry: false }); }, 60_000);
+  const visibility = () => {
+    if (spotMarketPreviewVisible()) scheduleSpotMarketPreview({ immediate: true, resetRetry: false });
+    else stopSpotMarketPreview();
+  };
+  document.addEventListener('visibilitychange', visibility);
+  $('energy-tabs')?.addEventListener('shown.bs.tab', visibility);
+  window.addEventListener('pagehide', () => { clearInterval(timer); stopSpotMarketPreview(); document.removeEventListener('visibilitychange', visibility); });
+}
+
+function spotMarketPreviewVisible() {
+  const pane = $('energy-pane-spot-market');
+  return !document.hidden && (!pane || pane.classList.contains('active')) && !$('energy-tab-spot-market')?.parentElement?.hidden;
+}
+
+function stopSpotMarketPreview() {
+  clearTimeout(spotMarketPreviewTimer);
+  clearTimeout(spotMarketPreviewRetryTimer);
+  spotMarketPreviewController?.abort();
+  spotMarketPreviewController = null;
+  spotMarketPreviewGeneration++;
 }
 
 // Debounce a burst of parameter changes into one preview request, then run it. ``immediate``
@@ -226,6 +246,7 @@ function scheduleSpotMarketPreview({ immediate = false, resetRetry = true } = {}
   clearTimeout(spotMarketPreviewTimer);
   clearTimeout(spotMarketPreviewRetryTimer);
   spotMarketPreviewRetryTimer = null;
+  if (!spotMarketPreviewVisible()) return;
   if (resetRetry) spotMarketPreviewRetryMs = 5_000;
   const run = () => previewSpotMarket({ background: !resetRetry }).catch((error) => toast(messageFrom(error), 'danger'));
   if (immediate) { run(); return; }
@@ -497,25 +518,34 @@ function renderSpotMarketPreview(result) {
 // rendered preview always reflects the latest parameter values.
 async function previewSpotMarket({ background = false } = {}) {
   const target = $('spot-market-preview');
-  if (!target) return;
+  if (!target || !spotMarketPreviewVisible()) return;
   if (spotMarketPreviewController) {
     spotMarketPreviewController.abort(Object.assign(new Error('Superseded by a newer request.'), { name: 'AbortError' }));
   }
   const controller = new AbortController();
   const generation = ++spotMarketPreviewGeneration;
   spotMarketPreviewController = controller;
-  spotMarketPreviewChart?.destroy();
-  spotMarketPreviewChart = null;
-  target.replaceChildren(spotMarketLoadingState());
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  if (!background) {
+    spotMarketPreviewChart?.destroy();
+    spotMarketPreviewChart = null;
+    target.replaceChildren(spotMarketLoadingState());
+  }
   try {
     const result = await api('energy/spot-market/preview', { method: 'POST', body: JSON.stringify(spotMarketBody()), signal: controller.signal, background });
     if (generation !== spotMarketPreviewGeneration) return;
-    target.replaceChildren(...renderSpotMarketPreview(result));
-    if (result.status === 'connected') drawSpotMarketChart(result);
+    const signature = JSON.stringify(result);
+    if (target.dataset.previewSignature !== signature || !background) {
+      target.dataset.previewSignature = signature;
+      spotMarketPreviewChart?.destroy();
+      spotMarketPreviewChart = null;
+      target.replaceChildren(...renderSpotMarketPreview(result));
+      if (result.status === 'connected') drawSpotMarketChart(result);
+    }
     if (result.status === 'unavailable' || result.status === 'error') {
       const delay = spotMarketPreviewRetryMs;
       spotMarketPreviewRetryMs = Math.min(delay * 2, SPOT_MARKET_PREVIEW_MAX_RETRY_MS);
-      spotMarketPreviewRetryTimer = setTimeout(() => scheduleSpotMarketPreview({ immediate: true, resetRetry: false }), delay);
+      spotMarketPreviewRetryTimer = setTimeout(() => scheduleSpotMarketPreview({ immediate: true, resetRetry: false }), pollDelay(delay));
     } else {
       spotMarketPreviewRetryMs = 5_000;
     }
@@ -531,8 +561,7 @@ async function previewSpotMarket({ background = false } = {}) {
     target.replaceChildren(element('p', 'text-danger small mb-0', messageFrom(error)));
     throw error;
   } finally {
+    clearTimeout(timeout);
     if (generation === spotMarketPreviewGeneration) spotMarketPreviewController = null;
   }
 }
-
-// --- Weather / solar forecast (Open-Meteo) ------------------------------------------------------

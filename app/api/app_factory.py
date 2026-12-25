@@ -2,6 +2,7 @@
 #
 # app/api/app_factory.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """``create_app``: the only place where ports are bound to adapters (design document, lifecycle section)."""
@@ -10,6 +11,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import sys
 from collections.abc import (
     AsyncIterator,
     Callable,
@@ -24,7 +26,9 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
-from fastapi.staticfiles import StaticFiles
+from gillbates_rct_protocol.catalog.base import is_numeric
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import StructKind
 
 from app import __version__
 from app.admin.api import (
@@ -37,14 +41,14 @@ from app.admin.api import router as admin_router
 from app.admin.dispatch_api import router as admin_dispatch_router
 from app.admin.energy_api import router as admin_energy_router
 from app.admin.energy_verification import router as admin_energy_verification_router
-from app.admin.energy_verification import run_automatic_verification
+from app.admin.energy_verification import run_automatic_verification, verification_write_lock
 from app.admin.forecast_refresh import (
-    drain_store_threads,
     run_solar_refresh_loop,
     run_spot_market_refresh_loop,
 )
 from app.admin.store import AdminStore
-from app.admin.ui import install_ui
+from app.admin.store_threads import drain_store_threads, store_thread
+from app.admin.ui import _AdminStaticFiles, install_ui
 from app.api.body_limit import BodyLimitMiddleware
 from app.api.docs_nav import DOCS_PAGE, DOCS_STATIC_ROOT
 from app.api.middleware import RequestContextMiddleware
@@ -55,10 +59,10 @@ from app.api.routers import consumption as consumption_router
 from app.api.routers import dispatch, energy, health, metrics, values, vendor, writes
 from app.api.routers import plan as plan_router
 from app.api.runtime import READY_STATES, Runtime
-from app.catalog.base import is_numeric
-from app.catalog.registry import RegistryCatalog
-from app.clock import Clock, SystemClock
-from app.config import DeviceEntry, Settings, url_host
+from app.core.clock import Clock, SystemClock
+from app.core.config import DeviceEntry, Settings, url_host, warn_auth_disabled
+from app.core.errors import ConfigError, DeviceApiError, ReconfigurationBuildError
+from app.core.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.dispatch.capabilities import (
     CapabilityRecord,
     CapabilityRegistry,
@@ -70,7 +74,6 @@ from app.dispatch.store import DispatchStore
 from app.energy.manager import EnergyManager
 from app.energy.models import EnergyMode, ModeRecord
 from app.energy.plan_handoff import PlanDispatchHandoff
-from app.errors import ConfigError, DeviceApiError, ReconfigurationBuildError
 from app.gateway.battery_inventory import (
     BMS_SERIAL_METRIC,
     CAPACITY_AH_METRICS,
@@ -82,7 +85,6 @@ from app.gateway.energy_readings import RctEnergyReadings
 from app.gateway.live_charge_limit import RctLiveChargeLimitProvider
 from app.gateway.rct import DeviceBinding, RctGateway
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.limits import DEFAULT_DEVICE_POWER_LIMIT_W
 from app.observability.event_hub import EventHub
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
 from app.observability.log_stream import TsdbLogHandler, register_tsdb_log_type
@@ -90,7 +92,6 @@ from app.observability.names import build_metric_names, metric_help
 from app.observability.stats import ServiceCounters
 from app.optimizer.runtime_sources import build_runtime_planning_service
 from app.optimizer.service import PlanningService
-from app.protocol.types import StructKind
 from app.scheduling.budget import WorkBudget
 from app.scheduling.heartbeat import Heartbeat
 from app.scheduling.periodic import MAX_PERIODIC_PER_DEVICE, PeriodicManager
@@ -168,7 +169,7 @@ class _Parts:
     service: ServiceCounters = field(default_factory=ServiceCounters)
     exporter: MetricsExporter | None = None
 
-    def adopt(self, graph: "_DeviceGraph") -> None:
+    def adopt(self, graph: _DeviceGraph) -> None:
         """Replace the shared lists in place: ShutdownCoordinator and the lifespan hold references."""
         for name in _GRAPH_FIELDS:
             target = getattr(self, name)
@@ -429,12 +430,16 @@ def _build_device_graph(
         )
         for entry in entries:
             binding = DeviceBinding(entry, endpoint, serializer)
-            gateway.add_device(binding)
             graph.bindings.append(binding)
             graph.device_endpoints.append((entry, endpoint))
+
+            async def read_heartbeat(device_id: str = entry.device_id) -> bool:
+                # The speculative graph has no live bindings until its caller publishes it.
+                return await gateway.heartbeat_read(device_id)()
+
             binding.heartbeat = Heartbeat(
                 endpoint.counters_for(entry.key),
-                gateway.heartbeat_read(entry.device_id),
+                read_heartbeat,
                 clock,
                 interval_seconds=settings.heartbeat_interval_seconds,
                 failure_threshold=settings.heartbeat_failure_threshold,
@@ -540,6 +545,7 @@ def _build(
         periodic=parts.periodic,
         endpoints=parts.endpoints,
     )
+    gateway.replace_devices(graph.bindings)
     return gateway, catalog, parts, coordinator
 
 
@@ -616,8 +622,8 @@ def _with_energy_metric_names(
     shortfall = len(periodic_names) + len(extra) - MAX_PERIODIC_PER_DEVICE
     names = list(periodic_names)
     if shortfall > 0:
-        flow = set(_ENERGY_METRIC_NAMES)
-        victims = [n for n in reversed(names) if n not in flow][:shortfall]
+        pinned = {*_ENERGY_METRIC_NAMES, *_CONSUMPTION_COUNTER_NAMES}
+        victims = [n for n in reversed(names) if n not in pinned][:shortfall]
         log.warning(
             "Periodic selection is full (%d); dropping %d metric(s) to keep the energy-flow metrics: %s",
             MAX_PERIODIC_PER_DEVICE,
@@ -955,7 +961,7 @@ async def _await_password_change(
     store: AdminStore, start_jobs: Callable[[], None]
 ) -> None:
     """Hold the device jobs back until the bootstrap password is replaced, then start them."""
-    while await asyncio.to_thread(store.password_change_pending):
+    while await store_thread(store.password_change_pending):
         await asyncio.sleep(_PASSWORD_POLL_SECONDS)
     log.info("Admin password changed: starting periodic reads, heartbeat and export")
     start_jobs()
@@ -977,6 +983,8 @@ def _lifespan(
         periodic_tasks: list[asyncio.Task] = []
         refresh_tasks: list[asyncio.Task] = []
         dispatch_tasks: list[asyncio.Task] = []
+        dispatch_loops: dict[str, tuple[asyncio.Task, asyncio.Task]] = {}
+        recovery_task: asyncio.Task | None = None
         planning_tasks: list[asyncio.Task] = []
         dispatch_recovered = asyncio.Event()
         connects: dict[int, asyncio.Task] = {}
@@ -991,9 +999,11 @@ def _lifespan(
             """One ``dispatch.run()`` loop per device_id, tracked so a later reconfiguration can
             cancel exactly these tasks. Shared by the initial boot path and ``reconfigure_devices``.
             """
-            if runtime.dispatch is None:
+            if runtime.dispatch is None or is_closing():
                 return
             for device_id in device_ids:
+                if any(not task.done() for task in dispatch_loops.get(device_id, ())):
+                    continue
                 task = asyncio.create_task(runtime.dispatch.run(device_id))
                 dispatch_tasks.append(task)
                 tasks.append(task)
@@ -1002,6 +1012,7 @@ def _lifespan(
                 )
                 dispatch_tasks.append(verification_task)
                 tasks.append(verification_task)
+                dispatch_loops[device_id] = (task, verification_task)
 
         def start_connections() -> None:
             # Connecting never blocks the start: an unreachable device leaves the service up (Requirement 7.8).
@@ -1023,10 +1034,6 @@ def _lifespan(
                 )
                 startup_tasks.append(task)
                 tasks.append(task)
-
-        for serializer in parts.serializers:
-            serializer.start()
-        start_connections()
 
         def start_export_task() -> None:
             nonlocal export_task
@@ -1155,9 +1162,13 @@ def _lifespan(
             ``runtime.dispatch_recovery_failed`` so readiness reports not-ready, log it, and start no
             dispatch loop, rather than leaving the loops down while readiness looks healthy.
             """
+            sweep = asyncio.create_task(runtime.dispatch.recover())
             try:
-                await runtime.dispatch.recover()
+                await asyncio.shield(sweep)
             except asyncio.CancelledError:
+                # Recovery may be restoring hardware; finish it on the old transport before teardown.
+                with contextlib.suppress(Exception):
+                    await sweep
                 raise
             except Exception:
                 runtime.dispatch_recovery_failed = True
@@ -1166,6 +1177,15 @@ def _lifespan(
             runtime.dispatch_recovery_failed = False
             dispatch_recovered.set()
             start_dispatch_tasks(runtime.devices)
+
+        def start_dispatch_recovery() -> None:
+            nonlocal recovery_task
+            if is_closing() or (recovery_task is not None and not recovery_task.done()):
+                return
+            dispatch_recovered.clear()
+            recovery_task = asyncio.create_task(_recover_dispatch())
+            dispatch_tasks.append(recovery_task)
+            tasks.append(recovery_task)
 
         def wake_planning() -> None:
             # New forecast rows are new plan input; each service's own loop and single-flight decide.
@@ -1276,7 +1296,7 @@ def _lifespan(
             start_polling_tasks()
             start_planning_tasks()
             if runtime.dispatch is not None:
-                tasks.append(asyncio.create_task(_recover_dispatch()))
+                start_dispatch_recovery()
             start_export_task()
 
         export_restart_lock = asyncio.Lock()
@@ -1308,7 +1328,7 @@ def _lifespan(
                     export_task = None
                     runtime.export_task = None
                     parts.service.export_enabled = False
-                elif store is not None and await asyncio.to_thread(
+                elif store is not None and await store_thread(
                     store.password_change_pending
                 ):
                     return  # device jobs (export among them) are still held back by _await_password_change
@@ -1370,7 +1390,7 @@ def _lifespan(
 
             selected_exposed = None
             if store is not None:
-                selected_exposed = await asyncio.to_thread(store.get, "exposed_names")
+                selected_exposed = await store_thread(store.get, "exposed_names")
             if is_closing():
                 return  # nothing has been built or torn down yet
             # Same set as at boot: this path runs on every Inverters-page save, and a narrower one
@@ -1378,10 +1398,7 @@ def _lifespan(
             periodic_names = _effective_periodic_names(
                 target, runtime.catalog, selected_exposed
             )
-            # Built BEFORE any teardown: a failure here leaves the old graph fully running. The
-            # build registers its bindings in the live gateway, so the old map is put back until
-            # the old graph has actually been torn down.
-            old_bindings = gateway.device_bindings()
+            # Build without publishing: failure leaves the live bindings and their caches untouched.
             try:
                 graph = _build_device_graph(
                     target,
@@ -1393,8 +1410,6 @@ def _lifespan(
                 )
             except Exception as exc:
                 raise ReconfigurationBuildError(str(exc)) from exc
-            finally:
-                gateway.replace_devices(old_bindings)
 
             # Identity-bound resets run only after the new graph built, so a failed build leaves state untouched.
             #
@@ -1468,6 +1483,7 @@ def _lifespan(
             ):
                 group.clear()
             app.state.planning_services = {}
+            dispatch_loops.clear()
             connects.clear()
 
             stop_results = await asyncio.gather(
@@ -1493,7 +1509,7 @@ def _lifespan(
             # below stays as short as it was with the synchronous read.
             dispatch_store_now = app.state.dispatch_store
             stored = (
-                await asyncio.to_thread(dispatch_store_now.get_device_configs)
+                await store_thread(dispatch_store_now.get_device_configs)
                 if runtime.dispatch is not None and dispatch_store_now is not None
                 else {}
             )
@@ -1501,6 +1517,10 @@ def _lifespan(
                 return  # shutdown began while tearing down: start nothing, the shutdown cleans up
 
             gateway.replace_devices(graph.bindings)
+            for name in ("energy_verification_sessions", "energy_verification_status"):
+                records = getattr(app.state, name, {})
+                for device_id in reset_ids:
+                    records.pop(device_id, None)
             if battery_diagnostics_recorder is not None:
                 for device_id in reset_ids:
                     battery_diagnostics_recorder.reset_device(device_id)
@@ -1528,29 +1548,30 @@ def _lifespan(
             start_connections()
             # Same guard start_device_jobs() already uses: a device added while the bootstrap
             # password is still pending must not jump the queue ahead of _await_password_change().
-            if store is None or not await asyncio.to_thread(
+            if store is None or not await store_thread(
                 store.password_change_pending
             ):
                 if is_closing():
                     return
                 start_polling_tasks()
                 start_planning_tasks()
-                # Not recover(): that is a one-time startup sweep over every persisted record and
-                # would re-run its (heavier) fault handling for devices that were never touched by
-                # this reconfiguration. Every device affected by this change was already driven to a
-                # clean IDLE above (or the whole reconfiguration aborted before reaching here), so a
-                # fresh run() loop per device in the new set is all that is needed; a device kept
-                # unchanged across the reconfiguration simply gets a new loop for the same state it
-                # already had.
-                start_dispatch_tasks(runtime.devices)
+                if runtime.dispatch is not None:
+                    if dispatch_recovered.is_set():
+                        start_dispatch_tasks(runtime.devices)
+                    else:
+                        # A swap may have cancelled the startup sweep before it reconciled all records.
+                        start_dispatch_recovery()
             runtime.graph_failed = False
 
         reconfigure_lock = asyncio.Lock()
 
         async def reconfigure_devices() -> None:
-            async with (
-                reconfigure_lock
-            ):  # concurrent settings saves must not interleave teardown/rebuild
+            # Verification and graph replacement share the verification -> dispatch lock order.
+            async with reconfigure_lock, contextlib.AsyncExitStack() as stack:
+                for device_id in sorted(runtime.devices):
+                    await stack.enter_async_context(
+                        verification_write_lock(Request({"type": "http", "app": app}), device_id)
+                    )
                 await _reconfigure_devices_unlocked()
 
         # Serializes write-support transitions on the event loop. enable_dispatch() re-checks
@@ -1566,7 +1587,7 @@ def _lifespan(
             after boot, and start its tasks the way the boot path does. Idempotent: a controller that
             already exists is only (re)activated, and nothing is activated while write support is off.
             """
-            async with dispatch_transition_lock:
+            async with reconfigure_lock, dispatch_transition_lock:
                 if is_closing() or not _dispatch_enabled(runtime.settings):
                     return
                 if runtime.dispatch is None:
@@ -1574,15 +1595,25 @@ def _lifespan(
                     # get_capabilities(), get_soc_target_policies(), get_energy_states(), get_device_configs());
                     # called directly here it would block the event loop on a live write-support enable. It
                     # builds an UNpublished bundle in the worker and touches no shared runtime state there.
-                    bundle = await asyncio.to_thread(
-                        _create_dispatch, runtime, app.state.dispatch_config
+                    build_task = asyncio.create_task(
+                        store_thread(_create_dispatch, runtime, app.state.dispatch_config)
                     )
+                    try:
+                        bundle = await asyncio.shield(build_task)
+                    except asyncio.CancelledError:
+                        # The worker still owns an unpublished store; join it before relinquishing ownership.
+                        try:
+                            bundle = await build_task
+                            await store_thread(bundle.store.close)
+                        except Exception:
+                            log.exception("Unpublished dispatch cleanup failed")
+                        raise
                     # Back on the event loop: a concurrent settings save may have turned write support
                     # off during the build. Publish nothing in that case — close the unpublished store
                     # and drop the bundle — so runtime.dispatch stays None rather than being set with a
                     # store other callers would then see without an attached Energy Manager.
                     if not _write_support_live():
-                        await asyncio.to_thread(bundle.store.close)
+                        await store_thread(bundle.store.close)
                         return
                     # One on-loop step, no await between the publishes: runtime.dispatch, its store,
                     # readings, shutdown hook, app.state.dispatch_store and the Energy Manager attach
@@ -1606,12 +1637,12 @@ def _lifespan(
                 if active:
                     return  # loops already running: nothing to (re)start
                 # While the bootstrap password is pending, start_device_jobs() will start them later.
-                if store is None or not await asyncio.to_thread(
+                if store is None or not await store_thread(
                     store.password_change_pending
                 ):
                     if not _write_support_live():
                         return
-                    tasks.append(asyncio.create_task(_recover_dispatch()))
+                    start_dispatch_recovery()
             log.info("Battery dispatch enabled at runtime")
 
         async def disable_dispatch() -> list[str]:
@@ -1624,7 +1655,7 @@ def _lifespan(
             the event loop (the admin API already serializes them worker-side; this closes the gap
             for any other on-loop caller and makes the ordering explicit).
             """
-            async with dispatch_transition_lock:
+            async with reconfigure_lock, dispatch_transition_lock:
                 pending: list[str] = []
                 if runtime.dispatch is None:
                     return pending
@@ -1668,59 +1699,90 @@ def _lifespan(
         # to the root logger. Removed again in the finally below so no handler leaks between the many
         # app instances a test process builds (a leak would bleed records across tests).
         hub: EventHub = app.state.event_hub
-        hub.bind_loop(asyncio.get_running_loop())
-        tsdb_log_handler = TsdbLogHandler(hub)
-        logging.getLogger().addHandler(tsdb_log_handler)
-
-        if store is not None and await asyncio.to_thread(store.password_change_pending):
-            log.warning(
-                "Initial admin password not changed yet: periodic reads, heartbeat polling, "
-                "metric collection and export are paused until the admin has logged in and changed it."
-            )
-            tasks.append(
-                asyncio.create_task(_await_password_change(store, start_device_jobs))
-            )
-        else:
-            start_device_jobs()
-        log.info(
-            "Service started: %d device(s), %d transport endpoint(s)",
-            len(runtime.devices),
-            len(parts.endpoints),
-        )
+        tsdb_log_handler: TsdbLogHandler | None = None
         try:
+            for serializer in parts.serializers:
+                serializer.start()
+            start_connections()
+            hub.bind_loop(asyncio.get_running_loop())
+            tsdb_log_handler = TsdbLogHandler(hub)
+            logging.getLogger().addHandler(tsdb_log_handler)
+
+            if store is not None and await store_thread(store.password_change_pending):
+                log.warning(
+                    "Initial admin password not changed yet! Log in and change your password "
+                    "to start the application's background tasks."
+                )
+                tasks.append(asyncio.create_task(_await_password_change(store, start_device_jobs)))
+            else:
+                start_device_jobs()
+            log.info(
+                "Service started: %d device(s), %d transport endpoint(s)",
+                len(runtime.devices),
+                len(parts.endpoints),
+            )
             yield
         finally:
-            closing = (
-                True  # an in-flight reconfiguration stops starting work from here on
-            )
+            primary_error = sys.exception()
+            closing = True  # an in-flight reconfiguration stops starting work from here on
+            restart = getattr(app.state, "background_restart", None)
+            if restart is not None:
+                restart.cancel()
             # Detach the log tap first so nothing in teardown can leak a root handler or feed a hub
             # that is about to be closed; mirrors the addHandler on startup.
-            logging.getLogger().removeHandler(tsdb_log_handler)
-            hub.close()
-            if runtime.shutdown is not None and runtime.shutdown.plan is None:
-                await runtime.shutdown.run()  # no signal drove the shutdown: run the same phases now
             try:
-                # Let a reconfiguration that is mid-teardown finish before the final cancel, so no
-                # task or connection it starts can outlive the sweep below; bounded against a hang.
-                await asyncio.wait_for(
-                    reconfigure_lock.acquire(), timeout=_RECONFIGURE_DRAIN_SECONDS
-                )
-                reconfigure_lock.release()
-            except TimeoutError:
-                log.warning(
-                    "A device reconfiguration did not finish during shutdown; cancelling its tasks anyway"
-                )
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            if store is not None:
-                # Cancelling a task does not stop a store call it already handed to a thread, so wait
-                # for those (bounded) before closing; then nothing writes and the WAL can be folded in.
-                await drain_store_threads()
-                await asyncio.to_thread(store.close)
-            dispatch_store = getattr(app.state, "dispatch_store", None)
-            if dispatch_store is not None:
-                await asyncio.to_thread(dispatch_store.close)
+                if tsdb_log_handler is not None:
+                    logging.getLogger().removeHandler(tsdb_log_handler)
+                hub.close()
+                try:
+                    if runtime.shutdown is not None and runtime.shutdown.plan is None:
+                        try:
+                            await runtime.shutdown.run()  # no signal drove shutdown: run the same phases now
+                        except BaseException:
+                            # A failed coordinator must not leave the partially started graph running.
+                            try:
+                                async with asyncio.timeout(_RECONFIGURE_DRAIN_SECONDS):
+                                    try:
+                                        await asyncio.gather(
+                                            *(s.stop() for s in parts.serializers), return_exceptions=True
+                                        )
+                                    finally:
+                                        await asyncio.gather(
+                                            *(e.close() for e in parts.endpoints), return_exceptions=True
+                                        )
+                            except TimeoutError:
+                                for endpoint in parts.endpoints:
+                                    endpoint.abort()
+                            raise
+                    try:
+                        # Let a mid-teardown reconfiguration finish before the final cancel; bounded against a hang.
+                        await asyncio.wait_for(reconfigure_lock.acquire(), timeout=_RECONFIGURE_DRAIN_SECONDS)
+                        reconfigure_lock.release()
+                    except TimeoutError:
+                        log.warning(
+                            "A device reconfiguration did not finish during shutdown; cancelling its tasks anyway"
+                        )
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    try:
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                    finally:
+                        try:
+                            if store is not None:
+                                # Cancellation does not stop an in-flight store thread; drain before closing its database.
+                                try:
+                                    await drain_store_threads()
+                                finally:
+                                    await asyncio.to_thread(store.close)
+                        finally:
+                            dispatch_store = getattr(app.state, "dispatch_store", None)
+                            if dispatch_store is not None:
+                                await asyncio.to_thread(dispatch_store.close)
+            except BaseException:
+                if primary_error is None:
+                    raise
+                log.exception("Cleanup failed while handling an application error; preserving the original exception")
 
     return lifespan
 
@@ -1732,6 +1794,15 @@ _SWAGGER_UI_ROOT = (
     / "vendor"
     / "swagger-ui"
 )
+
+
+class _DocumentationStaticFiles(_AdminStaticFiles):
+    async def get_response(self, path, scope):
+        if not scope["app"].state.runtime.settings.docs_public:
+            raise ProblemError(ErrorCode.DOCS_NOT_AVAILABLE)
+        response = await super().get_response(path, scope)
+        response.headers.update(_DOCS_HEADERS)
+        return response
 
 
 def _add_docs(app: FastAPI, settings: Settings) -> None:
@@ -1750,12 +1821,12 @@ def _add_docs(app: FastAPI, settings: Settings) -> None:
     # swagger-ui.css from cdn.jsdelivr.net, which would need a CSP exception for a third-party
     # origin and risks bearer-token theft through "Try it out" if that CDN asset is ever compromised.
     app.mount(
-        "/docs-static", StaticFiles(directory=str(_SWAGGER_UI_ROOT)), name="docs-static"
+        "/docs-static", _DocumentationStaticFiles(directory=str(_SWAGGER_UI_ROOT)), name="docs-static"
     )
     # Self-hosted sidebar/theme CSS and JS: injected into /docs as same-origin assets so the page's
     # default-src 'self' CSP needs no inline-style/script exception (see docs_nav.SIDEBAR_HTML).
     app.mount(
-        "/docs-assets", StaticFiles(directory=str(DOCS_STATIC_ROOT)), name="docs-assets"
+        "/docs-assets", _DocumentationStaticFiles(directory=str(DOCS_STATIC_ROOT)), name="docs-assets"
     )
 
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(guard)])
@@ -1789,7 +1860,7 @@ class _DispatchBundle:
     energy_modes: dict[str, ModeRecord]
 
 
-def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> "_DispatchBundle":
+def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> _DispatchBundle:
     """Build an unpublished dispatch bundle; used at boot and on a live enable.
 
     Does the synchronous DB inits/reads and constructs the controller, store, readings and shutdown
@@ -1854,7 +1925,7 @@ def _create_dispatch(runtime: Runtime, config: DispatchConfig) -> "_DispatchBund
     )
 
 
-def _publish_dispatch(runtime: Runtime, bundle: "_DispatchBundle") -> None:
+def _publish_dispatch(runtime: Runtime, bundle: _DispatchBundle) -> None:
     """Install a built ``_DispatchBundle`` into the shared ``runtime`` and the ShutdownCoordinator.
 
     All assignments run together, on the event loop (or on the main thread at boot, before the loop
@@ -1941,27 +2012,35 @@ def _load_weather_config(admin_store: AdminStore | None) -> WeatherConfig:
         return WeatherConfig()
 
 
-def create_app(
+def _create_app(
     settings: Settings,
     *,
     clock: Clock | None = None,
     connector: Connector | None = None,
+    resources: contextlib.ExitStack,
 ) -> FastAPI:
     clock = clock or SystemClock()
+    auth_was_required = settings.auth_required
     admin_store = (
         AdminStore(settings.admin_db_path, settings.hmac_secret.get_secret_value())
         if settings.hmac_secret
         else None
     )
+    if admin_store is not None:
+        resources.callback(_close_failed_build, admin_store)
     selected_writes = selected_exposed = bootstrap_password = None
     if admin_store is not None:
         bootstrap_password = admin_store.initialize()
-        # initialize() returns the generated password only on the first bootstrap, where it has just
-        # committed the admin row. The server prints it to the console once it is listening; on a
-        # normal restart initialize() returns None and no password is shown.
+        if bootstrap_password is None:
+            # A generated password nobody changed yet is replaced on every start, so a missed
+            # console line is never final; once changed, a restart shows no password.
+            bootstrap_password = admin_store.reissue_bootstrap_password()
         overrides = admin_store.get("operator_settings")
         if overrides is None:
             overrides = _settings_persisted(settings)
+            admin_store.put("operator_settings", overrides)
+        elif "log_level" in overrides:
+            overrides.pop("log_level")
             admin_store.put("operator_settings", overrides)
         if overrides:
             settings = Settings.model_validate({**settings.model_dump(), **overrides})
@@ -1981,6 +2060,8 @@ def create_app(
                 []
             )  # deny by default: the shipped catalog lists what may be enabled, nothing is on
             admin_store.put("write_names", selected_writes)
+    if auth_was_required and not settings.auth_required:
+        warn_auth_disabled(settings)
     gateway, catalog, parts, coordinator = _build(
         settings, clock, connector, selected_writes, selected_exposed
     )
@@ -2035,6 +2116,7 @@ def create_app(
         # Boot runs on the main thread before the event loop starts, so building and publishing in
         # two steps here is still atomic with respect to any request handler.
         bundle = _create_dispatch(runtime, dispatch_config)
+        resources.callback(_close_failed_build, bundle.store)
         _publish_dispatch(runtime, bundle)
         dispatch_store, energy_modes = bundle.store, bundle.energy_modes
     app = FastAPI(
@@ -2131,7 +2213,7 @@ def create_app(
     app.state.dispatch_store = dispatch_store
     app.state.dispatch_config = dispatch_config
     app.state.first_start_password = (
-        bootstrap_password  # printed by the server once it is listening
+        bootstrap_password  # printed by the server before its listener starts
     )
     if admin_store is not None:
         try:
@@ -2171,7 +2253,7 @@ def create_app(
             from app.admin.api import update_write_names
 
             selected = frozenset(names)
-            return await asyncio.to_thread(
+            return await store_thread(
                 update_write_names,
                 admin_store,
                 runtime.gateway,
@@ -2181,7 +2263,7 @@ def create_app(
 
         async def _approved_writes() -> tuple[str, ...]:
             """One small local SQLite read; offloaded for the same reason as ``_approve_writes``."""
-            return tuple(await asyncio.to_thread(admin_store.get, "write_names") or ())
+            return tuple(await store_thread(admin_store.get, "write_names") or ())
 
         async def _revoke_writes(names: Iterable[str]) -> list[str]:
             """Remove exactly ``names`` from the approved write allowlist (P2 rollback primitive).
@@ -2196,7 +2278,7 @@ def create_app(
             from app.admin.api import update_write_names
 
             selected = frozenset(names)
-            return await asyncio.to_thread(
+            return await store_thread(
                 update_write_names,
                 admin_store,
                 runtime.gateway,
@@ -2281,6 +2363,22 @@ def create_app(
         app.include_router(router, dependencies=write_deps)
     _add_docs(app, settings)
     return app
+
+
+def _close_failed_build(store) -> None:
+    try:
+        store.close()
+    except BaseException:
+        log.exception("Store cleanup failed while preserving an application build error")
+
+
+def create_app(
+    settings: Settings, *, clock: Clock | None = None, connector: Connector | None = None
+) -> FastAPI:
+    with contextlib.ExitStack() as resources:
+        app = _create_app(settings, clock=clock, connector=connector, resources=resources)
+        resources.pop_all()  # The lifespan takes ownership only after complete assembly.
+        return app
 
 
 __all__ = ["create_app", "load_allowlist"]

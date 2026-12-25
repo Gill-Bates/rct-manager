@@ -2,6 +2,7 @@
 #
 # app/weather/open_meteo.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Open-Meteo free Open-Access Forecast API provider for PV production forecasts.
@@ -44,9 +45,9 @@ from itertools import pairwise
 from urllib.request import build_opener
 from zoneinfo import ZoneInfo
 
-from app.clock import is_aware
-from app.net import SameOriginRedirectHandler
+from app.core.clock import is_aware
 from app.optimizer.models import SolarForecast, SolarForecastInterval
+from app.utilities.net import SameOriginRedirectHandler
 from app.weather.base import WeatherResponseError
 from app.weather.http_json import JsonHttpClient
 from app.weather.models import GTI_VARIABLE, MAX_INTERVALS, OPEN_METEO_URL, WeatherConfig

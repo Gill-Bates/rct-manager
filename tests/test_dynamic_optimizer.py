@@ -2,6 +2,7 @@
 #
 # tests/test_dynamic_optimizer.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Deterministic behaviour of the pure Dry-Run dynamic charging optimizer."""
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
+from app.core.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.optimizer.models import (
     BatteryState,
     ConsumptionForecast,

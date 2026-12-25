@@ -1,44 +1,28 @@
 # Charging Plan
 
 The charging plan is a **read-only charging plan preview** (technically a *Dry-Run charging plan*). It
-combines local data sources into a proposed grid-charging schedule. It never sends an inverter
-command: no executor, no `Dynamic` operating mode, no `EnergyManager.command()`, no dispatch command
-and no register write. Overview: [Energy Manager](../energy-manager.md).
+combines stored data into a proposed grid-charging schedule. It never sends an inverter command and
+writes no register. Overview: [Energy Manager](../energy-manager.md). Control stays with the
+[Energy Manager modes](battery-control.md).
 
-## Data flow
-
-```mermaid
-flowchart LR
-    SP[Spot prices<br/>SQLite] --> AD[Local adapters<br/>PlanningInput]
-    SOL[Solar forecast<br/>SQLite] --> AD
-    CON[Consumption forecast<br/>local history] --> AD
-    BAT[Battery state<br/>SoC + verified capacity + limits] --> AD
-    AD --> OPT[Pure optimizer<br/>DynamicChargeOptimizer]
-    OPT --> PLAN[Read-only plan<br/>preview only]
-    EM[Energy Manager<br/>Off / Manual / External] --> DISP[(Battery dispatch)]
-    PLAN -.->|no command, no register write| DISP
-```
-
-The plan is computed on request from local data only. A plan preview triggers **no** Energy-Charts or
-Open-Meteo request and never queries the inverter. Control stays with the
-[Energy Manager modes](battery-control.md); the plan has no connection to dispatch
-(`PlanDispatchHandoff` stays off by default).
+The plan is computed from local data only. Opening it triggers **no** Energy-Charts or Open-Meteo
+request and never queries the inverter. Spot prices and the solar forecast are
+[fetched only while an inverter is Manual](../energy-manager.md#when-forecasts-are-fetched).
 
 ## Inputs
 
 | Input                | Source                                                                           | Detail                                                                                        |
 | -------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Spot prices          | Persisted day-ahead prices (SQLite)                                              | Raw market price; enters the plan basis and change detection only                             |
-| Solar forecast       | Persisted Open-Meteo forecast (SQLite)                                           | Quarter-hour energy per slot                                                                  |
+| Spot prices          | Stored day-ahead prices                                                          | Raw market price; informational and used to detect changes                                    |
+| Solar forecast       | Stored Open-Meteo forecast                                                       | Quarter-hour energy per slot                                                                  |
 | Consumption forecast | Local history, adaptive or median                                                | [Consumption](consumption.md), [Consumption Forecast](../development/consumption-forecast.md) |
-| Battery state        | Read-cache SoC, evidence-backed or operator-overridden capacity, dispatch limits | See [Usable battery capacity](#usable-battery-capacity)                                       |
+| Battery state        | Cached SoC, automatic or operator-set capacity, configured power limits          | See [Usable battery capacity](#usable-battery-capacity)                                       |
 
 ## Usable battery capacity
 
-The battery-facts resolver uses a rated usable capacity derived from a complete, supported module
-inventory, or a persisted per-device Expert override. The rated value estimates the capacity of a
-new battery; it does not measure degradation. The device list and plan both read the cache-only
-capacity port; the plan endpoint never queries the inverter.
+The plan uses a rated usable capacity derived from a complete, supported module inventory, or a
+per-device Expert override. The rated value describes a new battery; it does not measure
+degradation.
 
 !!! note "What \"verified\" means in `battery_capacity_source`"
     The capacity source value `verified` (API field `battery_capacity_source`) stays a stable
@@ -48,14 +32,6 @@ capacity port; the plan endpoint never queries the inverter.
     charge/discharge cycle. Read `verified` as "rated automatic estimate", not "measured current
     capacity".
 
-```mermaid
-flowchart LR
-    MOD["Module count<br/>serial slots, stabilized"] --> RATED["Rated usable baseline<br/>modules x 1.92 kWh x 90 %"]
-    RATED --> CAP["Planner capacity"]
-    AH["BMS Ah registers"] --> DIAG2["Raw diagnostic observations"]
-    OVERRIDE["Expert override"] --> CAP["Planner capacity"]
-```
-
 | Used                                                                                                     | Not used                                                                                |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | Module count from populated serial slots                                                                 | Live battery voltage                                                                    |
@@ -63,19 +39,13 @@ flowchart LR
 | Ah register readings as raw diagnostics                                                                  | The raw `battery_soh` scale (unverified)                                                |
 |                                                                                                          | `battery_stored_energy` and `battery_used_energy` (total energy flow, not a fill level) |
 
-The rated planning capacity is `modules x 1.92 kWh x 0.9`. It represents 100 % when new, not the
-present-day usable capacity. Ah readings do not qualify as a degradation percentage or alter the
-planning capacity.
-
 Rules for capacity diagnostics:
 
-- The two Ah registers refresh in the background at a bounded daily cadence, with isolated retries
-  after failures. Even fresh values are diagnostic only.
+- The two Ah registers are read about daily for diagnostics only.
 - A single tower may have 2 to 6 modules; two towers are accepted only as documented symmetric 4+4,
   5+5 or 6+6. Missing or unsupported data leaves capacity unavailable.
 - Module serials are read once per device and then kept. After adding or removing modules, restart
-  the service; re-addressing a device in a live reload re-reads it and discards the trusted tower
-  topology.
+  the service. Re-addressing a device reads them again.
 
 ??? info "Why the Ah registers cannot yet determine current capacity"
     The protocol names `battery_ah_capacity` and `power_mng_amp_hours_measured` as capacity in Ah and
@@ -91,16 +61,13 @@ Rules for capacity diagnostics:
     registers still need characterization, so unsupported tower combinations stay unavailable. See
     [Hardware Verification](../reference/hardware-verification.md).
 
-**Expert override.** Persisted `usable_capacity_wh` values (including seeds from the legacy
-`DISPATCH_USABLE_BATTERY_CAPACITY_WH`) stay effective as Expert overrides. Saving other limits
-without the capacity field keeps the override; an explicit `null` clears it. Without a reliable
-capacity from either source the plan reports `battery_state_unavailable`.
+**Expert override.** A stored `usable_capacity_wh` (including one seeded from the legacy
+`DISPATCH_USABLE_BATTERY_CAPACITY_WH`) stays effective. Saving other limits without the capacity field
+keeps the override; an explicit `null` clears it. Without a capacity from either source the plan
+reports `battery_state_unavailable`.
 
 `GET /admin/api/energy/planning-devices` reports `battery_capacity_source` as `verified`,
-`expert_override` or `unavailable`. Here `verified` is the API label for a value returned by the
-cache-only module-inventory source; it does not mean that Ah-register semantics or current usable
-capacity have been independently calibrated on hardware. Permanent calibration history remains
-unavailable until a completed, stable BMS calibration can be identified.
+`expert_override` or `unavailable`.
 
 ## How the plan is built
 
@@ -120,10 +87,11 @@ still ends the usable horizon; the planner never treats missing prices or solar 
   maximum SoC narrowed to the hard product window), so the plan never proposes a target the Energy
   Manager would reject.
 - A charge slot raises the SoC by the commanded battery charge power, independent of house load, as
-  the dispatch executor does. Round-trip losses are not modelled.
+  a real command would. Round-trip losses are not modelled.
 - Scope: grid charging into cheap windows only. No grid export, speculative discharge-to-grid or
   arbitrage cycling.
-- Each slot carries a deterministic reason, for example `forecast deficit, charged as late as
+- Without configured power limits the plan assumes **3 kW** for charging and discharging.
+- Each slot carries a reason, for example `forecast deficit, charged as late as
   permitted` or `forecast PV covers demand`.
 - The stored spot price is the raw day-ahead price. It never moves charging into an earlier slot; no
   absolute household cost is computed, and grid fees, taxes, levies and supplier margin are not
@@ -150,49 +118,24 @@ The flags are independent. Both policies may exceed the preferred range to secur
 (reported as a limiting reason). Priority: secure the reserve, then preferred range and policy, then
 reach a high SoC as late as possible, then few power changes, and only then price and efficiency.
 
-Placement is **as late as permitted**: for every reserve bottleneck the planner works backwards and
-uses the latest permitted slot first (a cheaper slot further back never wins). The target charge sits
-directly before the target time, and reserve-only charge it made redundant is dropped. Every
-placement is checked by re-simulating the complete trajectory. Partial power is allowed and no
-minimum power is invented. Neighbouring charge slots are folded into the later one only if no reserve
-deficit appears, nothing is charged earlier, the total energy is preserved and no hard limit is
-exceeded; otherwise a small leftover slot stays.
+Placement is **as late as permitted**: a cheaper slot further back never wins. The target charge sits
+directly before the target time. Partial power is allowed, and neighbouring charge slots are merged
+where this keeps all limits.
 
-### Assumptions at this development stage
+### Assumptions
 
 Also listed in the plan's `assumptions`:
 
-- `power_mng_battery_power_extern` is interpreted provisionally as battery-side;
-  `power_reference_verified` is `false`.
-- The live limit is not available and is not faked; the static device limit applies.
-- eta = 0.90 is an explicit planning assumption, not a verified device property.
-- The preferred range stays `unverified` and is not a hard planning constraint.
+- The charge power is assumed to be measured at the battery (`power_reference_verified` is `false`).
+- No live charge limit is available; the static device limit applies.
+- A charge efficiency of 90 % is assumed (not a verified device property) to estimate grid energy:
+  grid energy = battery energy / 0.90. It does not reduce the simulated SoC again.
+- No preferred power range is configured.
 
-### Physical contract
-
-Dispatch writes the charge setpoint to `power_mng_battery_power_extern` (`app/gateway/rct_dispatch.py`,
-`apply_setpoint`). The catalog does not say whether that power is measured at the battery terminals or
-on the AC side, so the plan assumes a battery-side setpoint. The plan keeps four energy terms apart:
-
-| Term                         | Meaning                                        |
-| ---------------------------- | ---------------------------------------------- |
-| `commanded_charge_energy_wh` | Setpoint times duration                        |
-| `battery_terminal_energy_wh` | Energy at the battery terminals                |
-| `stored_energy_delta_wh`     | SoC change times usable capacity               |
-| `grid_charge_energy_wh`      | AC draw for charging only, house load excluded |
-
-Battery-internal losses are not modelled, so terminal and stored energy are equal. A constant
-`charge_efficiency` (`configured`, `verified`, or the documented `assumed` default of 90 %, never a
-silent 100 %) is applied exactly once: grid energy = terminal energy / efficiency. It never reduces
-the simulated SoC a second time. There is currently no setting for a configured efficiency or a
-preferred power range, so the API uses the assumed default and no preferred range.
-
-### Live limit
-
-The plan reports `static_charge_limit_w`, `live_charge_limit_w` (null if absent) and
-`live_limit_available`. A missing live limit means the static limit applies, never unlimited; the
-RCT producer is inert on this build. "Reachable" always means reachable under the currently known
-limits; a lower verified live limit wins at the executor and requires a replan.
+The plan reports four energy values per charge: `commanded_charge_energy_wh` (setpoint times
+duration), `battery_terminal_energy_wh`, `stored_energy_delta_wh` (SoC change times usable capacity)
+and `grid_charge_energy_wh` (AC draw for charging only, without house load). It also reports
+`static_charge_limit_w`, `live_charge_limit_w` (`null` if absent) and `live_limit_available`.
 
 ## Energy Manager Off
 
@@ -200,18 +143,18 @@ Off is the factory/default Energy Manager state. While every inverter is Off, En
 refresh and charging-plan computation are suspended: no spot-market or weather provider call, no
 background plan recompute and no replanning. Stored configuration and forecast/history data remain
 intact. An Off inverter gets no plan, an existing plan is dropped when the inverter is switched Off,
-and switching to Manual or External resumes the work immediately. Shared forecast refresh remains
-active while at least one inverter is Manual or External; planning stays per inverter. The Charging
+and switching to Manual or External resumes planning immediately. Spot prices and the solar forecast
+are fetched only while at least one inverter is Manual, so a plan for an External inverter can run out
+of forecast data. The Charging
 plan, Spot Market and Weather tabs are shown together only while at least one inverter is Manual and
 are hidden otherwise; External does not count. The charging-plan inverter select offers only Manual
 inverters. If one of these three tabs is open when the last Manual inverter leaves Manual, the page
-returns to the Inverter tab. This does not
-change the `enable_automatic_dispatch` setting, which stays independent and off by default.
+returns to the Inverter tab.
 
 ## Replanning
 
-`app/optimizer/replan.py` (pure `evaluate_replan`, no executor) marks a plan stale when one of these
-triggers fires. Triggers and thresholds are returned in the `replan` field of the preview.
+A plan is marked stale when one of these triggers fires. Triggers and thresholds are returned in the
+`replan` field of the preview.
 
 | Trigger                                   | Threshold             |
 | ----------------------------------------- | --------------------- |
@@ -225,8 +168,12 @@ triggers fires. Triggers and thresholds are returned in the `replan` field of th
 
 | Route                                                    | Use                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `GET /admin/api/energy/devices/{device_id}/dynamic-plan` | Admin GUI plan (admin session, not a public token route)                 |
+| `GET /admin/api/energy/devices/{device_id}/dynamic-plan` | Admin preview (admin session or read token; separate from the public route) |
 | `GET /api/v1/devices/{device_id}/plan`                   | Runtime plan, same policy, stable enums (see [API](../api/endpoints.md)) |
+
+The public route accepts a read token. Admin preview reads accept an admin session or read token;
+saving planning limits requires a signed-in admin cookie session and CSRF header. A read/write PAT
+cannot change those limits.
 
 The preview route accepts `policy`, and the pair `target_soc_percent` / `target_time` (with UTC
 offset), as query parameters. The response carries plan status, `created_at`, `valid_until`, forecast
@@ -244,9 +191,9 @@ Missing hard preconditions return a status with HTTP 200, never a 500 or raw har
 | ---------------------------- | ---------------------------------------------------------------- |
 | `energy_manager_off`         | Inverter is Off; nothing was read or computed                    |
 | `battery_state_unavailable`  | No verified battery state or capacity                            |
-| `spot_disabled`              | Spot market switched off or incomplete; waiting does not help    |
+| `spot_disabled`              | Spot market not set up (no zone saved); waiting does not help    |
 | `spot_prices_unavailable`    | Spot market configured, no usable prices yet                     |
-| `solar_not_configured`       | Solar forecast switched off or incomplete; waiting does not help |
+| `solar_not_configured`       | Solar forecast missing or incomplete; waiting does not help      |
 | `solar_forecast_unavailable` | Solar forecast configured, no usable data yet                    |
 
 ### Forecast basis
@@ -260,13 +207,12 @@ as soon as battery, price and solar preconditions are met.
 | `consumption_history_available` | whether history exists                                                                                         |
 | `forecast_confidence`           | stable enum; low for bootstrap and median fallback                                                             |
 
-Consumption no longer blocks a runtime plan; the usable battery capacity still does, until an Expert
-override or a verified automatic source exists. The free-form description stays in the plan
-assumptions and is not a contract field. A baseline-based plan sends no battery command.
+Missing consumption history never blocks a plan; a missing usable battery capacity does. The
+free-form description in the plan assumptions is not a stable API field.
 
 ### BatteryState block
 
-The `battery` block is the `BatteryState` snapshot the plan was computed from.
+The `battery` block is the battery snapshot the plan was computed from.
 
 | Field                                         | Meaning                                                 |
 | --------------------------------------------- | ------------------------------------------------------- |
@@ -283,34 +229,23 @@ provider query is made.
 ## Charging plan tab
 
 Basic mode shows the capacity source and the read-only preview ("Dynamic charging plan (Dry-Run
-preview)"). The result area uses the full card width:
+preview)"):
 
-- Header: title with the forecast confidence (for adaptive history and the stored-history fallback; a plan on the configured baseline shows none), when available on one line, preview note, Inverter select, Expert switch.
-- Four equal KPI tiles (four columns on desktop, 2 + 2 on tablets, stacked on phones): Target SoC,
-  Charge power, total plan grid energy and **Next grid charge**. The last tile shows the next charge
-  window (or "No grid charging") and below it one line for today and tomorrow: the number of
-  charging windows, "No grid charging", "Waiting for spot prices" while tomorrow's auction is
-  unpublished, or "Not available yet". Current battery state is
-  a separate, quieter line below them: SoC and remaining/usable energy (or "Not available" without a
-  battery snapshot).
-- The schedule as a time-series chart (the temporal overview): grid charge power (kW, idle slots at
-  0) and target SoC (%, second axis) on a real time axis, so slots of uneven length keep their
-  length. The tooltip shows only what applies: an idle slot reads "No grid charging" plus the
-  plain-language reason; a charge slot reads "Grid charging" with power, target SoC and the reason.
-  The canvas has a short text summary; the "Show all intervals" table below it is the text
-  alternative and is not repeated as a canvas description. There is no separate table of charging
-  windows; the **Next grid charge** tile summarises them per day.
-- **Show all intervals** (a native disclosure): the complete technical slot history with Time,
-  Action, Power, Target SoC and Reason for every interval; directly adjacent intervals merge only
-  when action, power, target SoC and reason are identical. The action reads "Grid charging" or "No
-  grid charging", the reason is the plain-language label (for example "Battery can cover forecast
-  demand"). Idle intervals are only hidden from the default view, never removed from the plan.
-- Purpose is the short, user-facing form of the planner reason: "Protect battery reserve", "Reach
-  target SoC", "Use negative price", "Solar covers demand", "Battery covers demand". An unknown
-  reason is shown as the original text. The planner reasons themselves are unchanged.
+- Header: title with the forecast confidence (not shown for a plan on the configured baseline),
+  inverter select and Expert switch.
+- Four tiles: Target SoC, Charge power, total plan grid energy and **Next grid charge**. The last tile
+  shows the next charge window (or "No grid charging") and one line each for today and tomorrow: the
+  number of charging windows, "No grid charging", "Waiting for spot prices" while tomorrow's auction is
+  unpublished, or "Not available yet". Below, SoC and remaining/usable energy (or "Not available").
+- The schedule as a time-series chart: grid charge power (kW) and target SoC (%). The tooltip shows
+  "No grid charging" or "Grid charging" with power and target SoC, plus the reason.
+- **Show all intervals**: every interval with Time, Action, Power, Target SoC and Reason. Identical
+  adjacent intervals are merged. This table is the text alternative to the chart.
+- Purpose is the short form of the planner reason: "Protect battery reserve", "Reach target SoC",
+  "Use negative price", "Solar covers demand", "Battery covers demand".
 - Below it, the consumption bar chart ([Consumption](consumption.md#daily-consumption-api)).
 - The forecast windows (consumption, solar, price) and the note that prices are raw day-ahead prices
-  only. The plan KPI tiles sit in one row (stacked on narrow screens).
+  only.
 
 ### Loading behaviour
 
@@ -330,8 +265,8 @@ Expert mode adds **Advanced diagnostics** (Battery capacity: status, source, ove
 charge, discharge; Battery calibration history; Forecast inputs: consumption, solar, prices) and the
 **Battery data override** form for operator-verified charge and discharge power (kW) and usable
 capacity (kWh).
-It saves through `PUT /admin/api/energy/devices/{device_id}/planning-limits` into the same per-device
-store; an empty capacity clears the override.
+It saves through `PUT /admin/api/energy/devices/{device_id}/planning-limits`; an empty capacity clears
+the override.
 
 Preview and override work with write access off and do not activate battery control. The Inverter
 Setup limits form keeps a stored capacity when its capacity field is empty; that field is visible
@@ -353,18 +288,13 @@ stable post-calibration values are verified against the RCT app.
 
 ### Battery calibration history
 
-The service currently writes no new calibration points: a changed Ah reading does not prove that a
-calibration completed. Existing `bms_ah_ratio_v1` rows remain in SQLite but are excluded from the
-effective history, API chart and capacity percentage. The chart becomes meaningful after a proven
-calibration contract is implemented and new qualified points exist.
+The service currently records no calibration points: a changed Ah reading does not prove that a
+calibration completed. Older points derived from the Ah ratio are not shown. The chart stays empty
+until a reliable calibration signal is known.
 
-The curve starts at a commissioning date. A date entered by an operator always works and wins. After
-a battery replacement a derived date is not used for the new series; enter the replacement date. A
-background service can derive the date once per inverter serial from the earliest energy in the
-inverter's year and month logs (`logger_year_eac_log_ts`, `logger_month_eac_log_ts`); this derivation
-is **unverified on hardware** and switched off by default
-(`battery_commissioning_derivation_enabled`, an internal switch, not an environment variable); see
-[Hardware Verification](../reference/hardware-verification.md).
+The curve starts at a commissioning date. Enter it yourself; after a battery replacement, enter the
+replacement date. Automatic derivation from the inverter's logs is **unverified on hardware** and
+switched off (see [Hardware Verification](../reference/hardware-verification.md)).
 
 | Method   | Path                                                                | Effect                                                                                                                                                                                                                                                                                                       |
 | -------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -373,9 +303,6 @@ is **unverified on hardware** and switched off by default
 | `DELETE` | `/admin/api/energy/devices/{device_id}/battery-commissioning`       | Removes the manual date; a derived one (only with the derivation enabled) applies again                                                                                                                                                                                                                      |
 
 All three need an admin session (read-only for `GET`; `PUT` and `DELETE` need the CSRF header).
-
-Background Ah reads and commissioning-date derivation (when enabled) run while write support is off.
-No Ah read currently records a calibration point.
 
 The dashboard offers the data as selectable widgets (off by default, added through **Edit Widgets**):
 the tiles *Usable capacity*, *Capacity vs datasheet*, *Battery cycles*, *Last calibration* and

@@ -1,0 +1,165 @@
+[project]
+site_name = "rct-manager Documentation"
+site_description = "Vendor-neutral REST gateway for RCT Power inverters"
+site_author = "Gill-Bates"
+site_url = "https://gill-bates.github.io/rct-manager/"
+
+repo_name = "Gill-Bates/rct-manager"
+repo_url = "https://github.com/Gill-Bates/rct-manager"
+edit_uri = "edit/main/docs/"
+
+docs_dir = "docs"
+site_dir = "site"
+use_directory_urls = true
+
+# Contributor guidance and architecture pages must not be published
+exclude_docs = """
+AGENTS.md
+development/architecture.md
+"""
+
+extra_css = ["stylesheets/extra.css"]
+# Self-hosted Mermaid (pinned 11.4.1): without a global `mermaid` the theme fetches it from unpkg.com.
+extra_javascript = [
+  "javascripts/mermaid.min.js",
+  "javascripts/mermaid-zoom.js",
+  "javascripts/print-page.js",
+]
+copyright = "Copyright &copy; 2026 Gill-Bates | MPL-2.0"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting Started" = [
+    { "Quick Start" = "getting-started/quick-start.md" },
+    { "Docker" = "getting-started/docker.md" },
+    { "Configuration" = "getting-started/configuration.md" },
+  ] },
+  { "Configuration" = [
+    { "Environment Variables" = "configuration/environment.md" },
+    { "Authentication" = "configuration/authentication.md" },
+    { "Network and TLS" = "configuration/network.md" },
+    { "Push Export" = "configuration/export.md" },
+  ] },
+  { "Energy Manager" = [
+    { "Overview" = "energy-manager.md" },
+    { "Charging Plan" = "energy/charging-plan.md" },
+    { "Consumption" = "energy/consumption.md" },
+    { "Battery Control" = "energy/battery-control.md" },
+  ] },
+  { "API Reference" = [
+    { "Overview" = "api/overview.md" },
+    { "Endpoints" = "api/endpoints.md" },
+    { "Errors" = "api/errors.md" },
+    { "Prometheus Metrics" = "api/prometheus.md" },
+  ] },
+  { "Operation" = "operation.md" },
+  { "Troubleshooting" = "troubleshooting.md" },
+  { "Development" = [
+    { "Setup" = "development/setup.md" },
+    { "Consumption Forecast" = "development/consumption-forecast.md" },
+  ] },
+  { "Reference" = [
+    { "Hardware Verification" = "reference/hardware-verification.md" },
+    { "Transport Diagnostics" = "reference/transport-diagnostics.md" },
+    { "Protocol Specification" = "reference/protocol.md" },
+  ] },
+  { "Changelog" = "changelog.md" },
+  { "License" = "license.md" },
+]
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+
+[project.theme]
+variant = "classic"
+language = "en"
+logo = "assets/rct-logo-white.svg"
+favicon = "assets/rct-logo-white.svg"
+font = false
+features = [
+  "navigation.instant",
+  "navigation.tracking",
+  "navigation.tabs",
+  "navigation.sections",
+  "navigation.expand",
+  "navigation.top",
+  "navigation.footer",
+  "search.suggest",
+  "search.highlight",
+  "search.share",
+  "content.code.copy",
+  "content.code.annotate",
+  "content.tabs.link",
+]
+icon.repo = "fontawesome/brands/github"
+icon.edit = "material/pencil"
+icon.view = "material/eye"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "material/brightness-7"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "material/brightness-4"
+toggle.name = "Switch to light mode"
+
+[project.plugins.search]
+lang = "en"
+
+[project.plugins.minify]
+minify_html = true
+
+# changelog.md, license.md and uncommitted pages have no Git history
+[project.plugins.git-revision-date-localized]
+enable_creation_date = true
+fallback_to_build_date = true
+strict = false
+type = "timeago"
+
+[project.extra]
+generator = false
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/Gill-Bates/rct-manager"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/docker"
+link = "https://hub.docker.com/r/giiibates/rct-manager"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+toc.toc_depth = 3
+pymdownx.betterem.smart_enable = "all"
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}

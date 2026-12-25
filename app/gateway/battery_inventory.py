@@ -2,6 +2,7 @@
 #
 # app/gateway/battery_inventory.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery tower topology and conservative capacity availability from cached readings.
@@ -18,6 +19,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 log = logging.getLogger(__name__)
+
+# Community-observed battery.status2 flags, not an official vendor bit specification.
+BATTERY_STATUS2_BITS = {
+    0x001: "Disconnected", 0x002: "Syncing", 0x004: "Connecting", 0x008: "Calibrating",
+    0x100: "Balancing", 0x200: "Low voltage", 0x400: "Calibrating", 0x800: "Balance due",
+}
+CALIBRATING_STATUS_BITS = sum(bit for bit, label in BATTERY_STATUS2_BITS.items() if label == "Calibrating")
 
 # Prefixes of the per-tower module_sn string slots (app/catalog/objects.json). Each prefix is one
 # physical battery tower that could share the inverter. The registry carries entries for both

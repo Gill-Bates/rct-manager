@@ -51,6 +51,7 @@ that proposes when to charge from the grid.
 | Weather                                                        | No                      | Solar production forecast for the dashboard and the plan       |
 | Consumption history and backfill                               | No (read-only queries)  | Household consumption record and forecast                      |
 | **Charging plan**                                              | **No**                  | Read-only charging plan preview (Dry-Run); proposes a schedule |
+| Automatic hardware verification                                | Yes, a short 0 W hold    | Checks each inverter once write access is on                   |
 | Energy Manager actions (`charge`, `discharge`, `hold`, `auto`) | Yes, behind four gates  | Battery dispatch                                               |
 
 ```mermaid
@@ -71,24 +72,23 @@ flowchart LR
 
 ## Charging plan in short
 
-The planner reads local data only (persisted spot prices, solar forecast, the consumption forecast and
-the current battery state), simulates the battery without grid charging, and places the grid energy
-needed to protect the reserve into the **latest permitted slots**. It sends no inverter command: no
-automatic executor, no `Dynamic` operating mode, no register write.
+The planner reads stored data only (spot prices, solar forecast, consumption forecast and the current
+battery state). It places the grid energy needed to protect the reserve into the **latest permitted
+slots**. It sends no command to the inverter.
 
 | Input                | Source                                                                     |
 | -------------------- | -------------------------------------------------------------------------- |
-| Spot prices          | Energy-Charts, stored in SQLite                                            |
-| Solar forecast       | Open-Meteo, stored in SQLite                                               |
+| Spot prices          | Energy-Charts, stored locally                                              |
+| Solar forecast       | Open-Meteo, stored locally                                                 |
 | Consumption forecast | Local 15-minute history, adaptive or median                                |
-| Battery state        | SoC from the read cache, verified usable capacity, configured power limits |
+| Battery state        | Cached SoC, rated inventory estimate or Expert capacity, configured power limits |
 
 Details, status codes and the preview API: [Charging Plan](energy/charging-plan.md).
 
 !!! note "Usable battery capacity"
-    The plan needs a verified current usable capacity or an Expert override. Module count gives a
-    rated 100 % reference, while live Ah readings have not proven current capacity. Without an
-    override it reports `battery_state_unavailable`. See
+    The plan accepts a rated estimate from a complete, supported module inventory or an Expert
+    override. Neither the module estimate nor live Ah readings prove present-day degraded capacity.
+    Without either usable source it reports `battery_state_unavailable`. See
     [Usable battery capacity](energy/charging-plan.md#usable-battery-capacity).
 
 ## Consumption in short
@@ -104,13 +104,13 @@ becomes quarter-hour data and never trains the forecast. Details:
 | ---------------------------- | -------------------------------------------------------------------------------- |
 | 1. **Write access**          | Inverters page, global; choosing a mode never turns it on                        |
 | 2. **Operating mode**        | Off / Manual / External, per inverter                                            |
-| 3. **Hardware verification** | Per-device capabilities verified automatically in the background; an Expert override remains available |
+| 3. **Hardware verification** | Per device, checked automatically in the background; an Expert override remains available |
 | 4. **Dispatch**              | Charge power clamped to the configured limit, commands expire after one hour     |
 
 !!! warning "Battery control is off until you enable and verify it"
     A newly added inverter has no confirmed mode. Commands answer 409 `energy_manager_off` until an
-    operator selects Manual or External in the GUI. The charging plan bypasses none of these gates
-    because it never dispatches. Flow and details: [Battery Control](energy/battery-control.md#safety-gates).
+    operator selects Manual or External in the GUI. With write access on, the automatic hardware
+    verification can send a short 0 W hold to the inverter before any mode is selected. Flow and details: [Battery Control](energy/battery-control.md#safety-gates).
 
 ### Modes in short
 
@@ -122,96 +122,81 @@ becomes quarter-hour data and never trains the forecast. Details:
 
 Actions, error codes, restore behaviour and the GUI layers: [Battery Control](energy/battery-control.md).
 
+## When forecasts are fetched
+
+Spot prices and the solar forecast are fetched only while **at least one inverter is in Manual**.
+External and Off do not fetch. There is no separate on/off switch: a saved configuration is used.
+Stored data stays when fetching pauses.
+
 ## Spot Market
 
-In **Energy Manager > Spot Market**, choose a bidding zone and save it to the admin database. The
-source is disabled by default; currency and unit are read-only; network fees are not added.
+In **Energy Manager > Spot Market**, choose a bidding zone and save it. Nothing is fetched before a
+zone is saved. Currency and unit are read-only; network fees are not added.
 
 The preview shows the zone's prices for yesterday, today and tomorrow. The source reports EUR/MWh;
-prices are normalized to EUR/kWh internally and shown as cents per kWh. Tomorrow's curve is published
-around 12:45 CET (SDAC auction), so it is normally absent in the morning. A complete day has 96
-quarter-hour intervals (92 or 100 on daylight-saving days).
+prices are shown as cents per kWh. Tomorrow's curve is published around 12:45 CET (SDAC auction), so
+it is normally absent in the morning. A complete day has 96 quarter-hour intervals (92 or 100 on
+daylight-saving days).
 
-- Intervals live in the SQLite `spot_market_intervals` table, the zone list in the admin database. The
-  UI reads only from SQLite; page views, previews and restarts never call the provider.
-- One daily retrieval fetches tomorrow's prices (and the zone list) from 13:00 Europe/Berlin, only while
-  tomorrow is missing; nothing is requested until the next day. Only an empty database (first start)
-  also fetches today and yesterday.
+- Page views, previews and restarts show stored prices and never call the provider.
+- Tomorrow's prices are fetched from 13:00 Europe/Berlin, only while they are missing. On first start
+  today and yesterday are fetched too.
 - A failed retrieval is retried with a growing delay (5 minutes up to 1 hour) and logged as a warning.
-  While due data is missing, the preview and dashboard show a stale warning; an unpublished tomorrow
-  counts as a failure only one hour after 13:00.
-- The table keeps only the current three local days, no history. If tomorrow is not published, its rows
-  stay absent and the preview shows the availability hint. Inverter control is never affected.
+  While due data is missing, the preview and dashboard show a stale warning. A missing tomorrow counts
+  as a failure only from one hour after 13:00. The retry delay remains capped during a long outage.
+- Only the current three local days are kept. Inverter control is never affected.
+
+The current price comes from the stored interval containing the current time, independently of
+tomorrow's curve and its minimum/maximum summary. Unpublished tomorrow prices do not hide today's
+current price.
 
 !!! note "Raw market price"
     The displayed price is the day-ahead market (exchange) price only. It is **not** a complete
     household electricity price: it excludes network fees, taxes, levies and supplier margin.
 
-Admin routes `/admin/api/energy/spot-market/config` (`GET`, `PUT`),
-`/admin/api/energy/spot-market/bidding-zones` (`GET`) and `/admin/api/energy/spot-market/preview`
-(`POST`) require an admin session (writes also CSRF); they are not public token routes.
-
 ## Weather and solar forecast
 
 In **Energy Manager > Weather**, configure a solar production forecast from
-[Open-Meteo](https://open-meteo.com/). Like the spot market it is a read-only input and never charges
-or discharges the battery. It is disabled by default; a disabled or incomplete configuration makes no
-network request.
+[Open-Meteo](https://open-meteo.com/). It is a read-only input and never charges or discharges the
+battery. A configuration with all forecast values is used; an incomplete one can be saved but makes
+no forecast request.
 
-Type a city or postal code into the location search; the server resolves it through its geocoder
-(`GEOCODING_PROVIDER` operator setting: `photon` default, `open_meteo` legacy) and offers a short pick
-list. The forecast itself always runs on Open-Meteo. Choosing an entry fills in the coordinates, and the
-time zone when the geocoder reports one. Photon reports none, so local-time display then falls back to
-UTC; the forecast is always computed in UTC. The browser never calls the geocoder directly; every
-request goes through the admin API to the providers' fixed endpoints.
+Type a city or postal code into the location search and pick a result. The environment variable
+`GEOCODING_PROVIDER` selects the search service (`photon` by default, `open_meteo` as legacy option).
+The forecast itself always comes from Open-Meteo. The search request is sent by the server, not by
+your browser. The site time zone is determined from the coordinates through Open-Meteo.
 
 Describe your PV array so the forecast can turn irradiance into expected power:
 
-| Field                 | Meaning                                                                                                                            |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| **Location**          | Latitude and longitude; a descriptive name is optional.                                                                            |
-| **Peak power**        | PV nameplate DC power, entered in kilowatt-peak (kWp), for example 10.0; stored internally in watt-peak (Wp).                      |
-| **Tilt**              | Module angle from horizontal: 0 degrees flat, 90 degrees vertical.                                                                 |
-| **Azimuth**           | Open-Meteo convention: 0 = south, -90 = east, +90 = west, +-180 = north.                                                           |
-| **Performance ratio** | A single factor in (0, 1] (default 0.85) folding inverter, wiring, soiling and temperature losses into one transparent multiplier. |
+| Field                 | Meaning                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Location**          | Latitude and longitude; a descriptive name is optional.                                                             |
+| **Peak power**        | PV nameplate DC power in kilowatt-peak (kWp), for example 10.0.                                                     |
+| **Tilt**              | Module angle from horizontal: 0 degrees flat, 90 degrees vertical.                                                  |
+| **Azimuth**           | Open-Meteo convention: 0 = south, -90 = east, +90 = west, +-180 = north.                                            |
+| **Performance ratio** | A single factor in (0, 1] (default 0.85) for inverter, wiring, soiling and temperature losses.                      |
 
-A disabled configuration may be saved incomplete; enabling it requires every forecast value. The model
-is deliberately simple and never patches a provider value: a missing, negative or mistyped reading is
-reported as an error.
+A missing, negative or mistyped provider value is reported as an error, never corrected.
 
-```mermaid
-flowchart LR
-    GTI["Open-Meteo GTI<br/>W/m2, 15-min mean"] --> CONV["x peak power x performance ratio"]
-    CONV --> PWR["PV power (W)"]
-    PWR --> EN["Energy per 15-min slot (Wh)"]
-    EN --> PREV[Weather preview]
-    EN --> WIDGET[Dashboard solar widget]
-    EN --> PLAN[Charging plan]
-```
+The preview shows the production curve and energy for the next 24 hours. The same forecast feeds the
+dashboard solar widget and the charging plan.
 
-The preview shows the production curve and energy for the next 24 hours. Quarter-hour intervals (96 per
-local day, 92 or 100 on daylight-saving days) are stored in the SQLite `solar_forecast_intervals`
-table; no history is kept.
+- The forecast for the latest three local days is refreshed once per local day. No history is kept.
+- A failed retrieval is retried with a growing delay and logged; while data is missing, the preview
+  and dashboard show a warning.
+- Changing the saved configuration discards the previous forecast.
 
-- A background refresh replaces the contents with the latest three local days once per local day (when
-  today or tomorrow is missing, so the next-24-hours figure is always backed by stored data).
-- A failed retrieval is retried with a growing delay and warned about in the log and, while data is
-  missing, in the preview and dashboard.
-- Preview and dashboard read only from the table, never from the provider. Changing the saved
-  configuration clears the previous rows before the refresh starts.
-
-Admin routes `/admin/api/energy/weather/config` (`GET`, `PUT`), `/admin/api/energy/weather/locations`
-(`GET`, geocoding search) and `/admin/api/energy/weather/preview` (`POST`) require an admin session
-(writes also CSRF); they are not public token routes.
+Spot Market and Weather previews refresh local data every minute while their tab and browser page
+are visible. Each request is bounded to 15 seconds; leaving the tab cancels pending preview work.
+Retries respect the API rate-limit cooldown and keep the last preview during a background refresh.
+These preview polls never call the external providers.
 
 !!! note "Attribution"
     The free Open-Meteo Open-Access endpoint needs no API key and is for non-commercial use under
     CC BY 4.0 ("Weather data by Open-Meteo.com"), with no availability guarantee. Location search
     attribution follows the active geocoder: Photon, "Location data from Photon (c) OpenStreetMap
     contributors" (ODbL); Open-Meteo geocoder, "Location data based on GeoNames via Open-Meteo". The
-    Weather tab itself no longer displays these credits. The endpoints must not be polled aggressively
-    (roughly 10,000 requests per day), so the forecast retrieval (once per local day) is fixed in code
-    and the location search uses a short-lived server-side cache.
+    Weather tab itself does not display these credits.
 
 ## Where to go next
 

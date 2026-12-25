@@ -2,6 +2,7 @@
 #
 # app/gateway/sample_sink.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """A tiny observer port the gateway notifies after a decoded periodic value.
@@ -16,7 +17,7 @@ real I/O belongs behind a decoupling mechanism the concrete observer owns.
 from datetime import datetime
 from typing import Protocol
 
-from app.protocol.values import ScalarValue
+from gillbates_rct_protocol.values import ScalarValue
 
 
 class MetricSampleSink(Protocol):

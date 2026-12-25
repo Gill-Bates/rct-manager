@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/dashboard-forecast.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Spot and solar forecast widgets share one projection request and one Chart.js lifecycle. Spot and
@@ -20,6 +21,25 @@
   let selection = '';
   let generation = 0;
   let chartLibrary = null;
+  let retryTimer = null;
+  let retryDelay = 5000;
+  let disposed = false;
+
+  function syncTheme() {
+    const style = getComputedStyle(document.documentElement);
+    const label = style.getPropertyValue('--bs-body-color').trim();
+    const grid = style.getPropertyValue('--rct-line').trim();
+    const color = style.getPropertyValue('--bs-primary').trim();
+    charts.forEach((chart) => {
+      for (const axis of Object.values(chart.options.scales)) {
+        axis.ticks = { ...axis.ticks, color: label };
+        axis.grid = { ...axis.grid, color: grid };
+        if (axis.title) axis.title.color = label;
+      }
+      chart.data.datasets.forEach((dataset) => { dataset.borderColor = color; dataset.backgroundColor = color; });
+      chart.update('none');
+    });
+  }
 
   const node = (id) => document.getElementById(id);
   const visible = (id) => !document.querySelector(`[data-widget-id="${id}"]`)?.classList.contains('d-none');
@@ -143,6 +163,7 @@
         },
       },
     }));
+    syncTheme();
   }
 
   function renderSpot(spot) {
@@ -191,10 +212,22 @@
     return parts;
   }
 
+  function scheduleRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (disposed || document.hidden || !requestedParts().length) return;
+    retryTimer = setTimeout(() => { retryTimer = null; void refresh(); }, window.RCTAdmin.pollDelay(retryDelay));
+    retryDelay = Math.min(retryDelay * 2, 60000);
+  }
+
   async function refresh() {
     const parts = requestedParts();
-    if (!parts.length || controller) return;
+    if (disposed || document.hidden || !parts.length || controller) return;
+    clearTimeout(retryTimer);
+    retryTimer = null;
     controller = new AbortController();
+    const request = controller;
+    const timeout = setTimeout(() => request.abort(), 15000);
     selection = parts.join(',');
     const thisGeneration = ++generation;
     try {
@@ -209,12 +242,13 @@
           (parts.includes('spot_day_ahead') && data.spot && data.spot.status === 'unavailable') ||
           (parts.includes('spot_current') && data.spot && data.spot.current_status === 'unavailable') ||
           (parts.includes('solar') && data.solar && data.solar.status === 'unavailable');
-        if (retryable) setTimeout(() => { if (ids.some(visible)) void refresh(); }, 2000);
+        if (retryable) scheduleRetry();
+        else retryDelay = 5000;
       }
     } catch (error) {
       if (generation !== thisGeneration) return;
       if (error?.rateLimited) { // keep what is drawn and retry once the rate-limit cooldown ended
-        setTimeout(() => { if (!document.hidden && ids.some(visible)) void refresh(); }, window.RCTAdmin.pollDelay(5000));
+        scheduleRetry();
         return;
       }
       const message = window.RCTAdmin.messageFrom(error);
@@ -222,7 +256,9 @@
         if (chartIds.includes(id)) { destroy(id); node(`${id}-state`).textContent = message; }
         else setKpi(id, 'Data unavailable', message);
       }
+      if (error?.status !== 401) scheduleRetry();
     } finally {
+      clearTimeout(timeout);
       if (generation === thisGeneration) controller = null;
     }
   }
@@ -234,7 +270,12 @@
     if (controller && requestedParts().join(',') !== selection) {
       controller.abort(); controller = null; generation++;
     }
-    if (!ids.some(visible)) return;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (document.hidden || !ids.some(visible)) {
+      controller?.abort(); controller = null; generation++;
+      return;
+    }
     void refresh();
   }
 
@@ -242,6 +283,17 @@
     sync, chartLibrary: ensureChartLibrary,
     resize: () => { charts.forEach((chart) => chart.resize()); window.RCTDashboardChargingSchedule?.resize(); window.RCTDashboardBatteryHealth?.resize(); },
   });
-  setInterval(() => { if (!document.hidden && ids.some(visible)) void refresh(); }, 5 * 60 * 1000);
+  const interval = setInterval(() => { if (!document.hidden && ids.some(visible)) void refresh(); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', sync);
+  window.addEventListener('rct-theme-change', syncTheme);
+  window.addEventListener('pagehide', () => {
+    disposed = true;
+    clearTimeout(retryTimer);
+    clearInterval(interval);
+    controller?.abort(); controller = null; generation++;
+    chartIds.forEach(destroy);
+    document.removeEventListener('visibilitychange', sync);
+    window.removeEventListener('rct-theme-change', syncTheme);
+  });
   sync();
 })();

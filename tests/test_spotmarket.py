@@ -2,6 +2,7 @@
 #
 # tests/test_spotmarket.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Spot-market provider and configuration: Energy-Charts v2 next-day parsing, unit normalisation,
@@ -20,7 +21,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.net import MAX_RETRY_AFTER_SECONDS
 from app.spotmarket import energy_charts
 from app.spotmarket.base import SpotMarketConnectionError, SpotMarketNotAvailableYet, SpotMarketResponseError
 from app.spotmarket.energy_charts import EnergyChartsProvider
@@ -32,6 +32,7 @@ from app.spotmarket.models import (
     SpotPriceSnapshot,
 )
 from app.spotmarket.snapshot_cache import SpotSnapshotCache
+from app.utilities.net import MAX_RETRY_AFTER_SECONDS
 
 
 def _v2_payload(timestamps, prices, *, unit="EUR / MWh", series_unit=None, interval_minutes=15):
@@ -164,17 +165,24 @@ def test_a_network_error_is_a_connection_error_not_a_crash(monkeypatch):
 
 
 def test_a_404_before_tomorrows_auction_is_not_available_yet(monkeypatch):
-    error = HTTPError("https://api.energy-charts.info/v2/price_next_day", 404, "Not Found", {}, None)
+    body = io.BytesIO(b"unread unpublished response")
+    error = HTTPError("https://api.energy-charts.info/v2/price_next_day", 404, "Not Found", {}, body)
     _patch_opener(monkeypatch, error=error)
-    with pytest.raises(SpotMarketNotAvailableYet):
+    with pytest.raises(SpotMarketNotAvailableYet) as raised:
         EnergyChartsProvider().fetch_day_ahead(SpotMarketConfig())
+    assert body.closed
+    assert raised.value.__cause__ is error
 
 
-def test_current_price_404_is_still_a_provider_error(monkeypatch):
-    error = HTTPError("https://api.energy-charts.info/v2/price_current", 404, "Not Found", {}, None)
+@pytest.mark.parametrize("code", [400, 404])
+def test_current_price_4xx_is_still_a_provider_error(monkeypatch, code):
+    body = io.BytesIO(b"unread provider error")
+    error = HTTPError("https://api.energy-charts.info/v2/price_current", code, "error", {}, body)
     _patch_opener(monkeypatch, error=error)
-    with pytest.raises(SpotMarketResponseError):
+    with pytest.raises(SpotMarketResponseError, match=f"returned HTTP {code}") as raised:
         EnergyChartsProvider().fetch_current(SpotMarketConfig())
+    assert body.closed
+    assert raised.value.__cause__ is error
 
 
 def test_malformed_json_is_a_response_error(monkeypatch):
@@ -704,8 +712,8 @@ def test_a_default_outside_the_zone_list_falls_back_to_de_lu(monkeypatch):
     assert catalog.default == "DE-LU"
 
 
-def _http_error(code, headers=None):
-    return HTTPError("https://api.energy-charts.info/v2/price_next_day", code, "err", headers or {}, None)
+def _http_error(code, headers=None, body=None):
+    return HTTPError("https://api.energy-charts.info/v2/price_next_day", code, "err", headers or {}, body)
 
 
 def test_a_hard_timeout_is_passed_to_every_request(monkeypatch):
@@ -716,18 +724,25 @@ def test_a_hard_timeout_is_passed_to_every_request(monkeypatch):
     assert capture["timeout"] is not None and capture["timeout"] > 0
 
 
-def test_a_429_is_retried_then_succeeds_and_honours_retry_after(monkeypatch):
+@pytest.mark.parametrize("code", [429, 503])
+def test_a_transient_http_error_is_retried_then_succeeds_and_honours_retry_after(monkeypatch, code):
     slept: list[float] = []
     calls = {"n": 0}
+    body = io.BytesIO(b"unread transient error")
+
+    def sleep(delay):
+        assert body.closed
+        slept.append(delay)
 
     def fake_open(request, timeout=None):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise _http_error(429, {"Retry-After": "2"})
+            raise _http_error(code, {"Retry-After": "2"}, body)
+        assert body.closed
         return _FakeResponse(json.dumps(_PRICE_PAYLOAD).encode())
 
     monkeypatch.setattr(energy_charts._OPENER, "open", fake_open)
-    provider = EnergyChartsProvider(sleep=slept.append)
+    provider = EnergyChartsProvider(sleep=sleep)
     snapshot = provider.fetch_day_ahead(SpotMarketConfig())
     assert len(snapshot.intervals) == 96
     assert calls["n"] == 2
@@ -737,18 +752,28 @@ def test_a_429_is_retried_then_succeeds_and_honours_retry_after(monkeypatch):
 def test_a_persistent_429_gives_up_after_a_bounded_number_of_attempts(monkeypatch):
     slept: list[float] = []
     calls = {"n": 0}
+    bodies = [io.BytesIO(b"unread rate limit response") for _ in range(energy_charts._MAX_ATTEMPTS)]
+    errors = [_http_error(429, {"Retry-After": "1"}, body) for body in bodies]
 
     def fake_open(request, timeout=None):
+        assert all(body.closed for body in bodies[: calls["n"]])
+        error = errors[calls["n"]]
         calls["n"] += 1
-        raise _http_error(429, {"Retry-After": "1"})
+        raise error
+
+    def sleep(delay):
+        assert bodies[calls["n"] - 1].closed
+        slept.append(delay)
 
     monkeypatch.setattr(energy_charts._OPENER, "open", fake_open)
-    provider = EnergyChartsProvider(sleep=slept.append)
-    with pytest.raises(SpotMarketConnectionError, match="unavailable"):
+    provider = EnergyChartsProvider(sleep=sleep)
+    with pytest.raises(SpotMarketConnectionError, match="unavailable") as raised:
         provider.fetch_day_ahead(SpotMarketConfig())
     # Bounded: exactly _MAX_ATTEMPTS calls, with one sleep fewer than attempts; never an endless loop.
     assert calls["n"] == energy_charts._MAX_ATTEMPTS
     assert len(slept) == energy_charts._MAX_ATTEMPTS - 1
+    assert all(body.closed for body in bodies)
+    assert raised.value.__cause__ is errors[-1]
 
 
 def test_a_hostile_retry_after_is_clamped(monkeypatch):

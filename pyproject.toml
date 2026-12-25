@@ -4,45 +4,54 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rct-manager"
-version = "1.2.2"
+version = "1.3.0"
 description = "Your RCT Power inverter is just one REST call away."
-requires-python = ">=3.13"
+requires-python = ">=3.14,<3.15"
 authors = [{ name = "Gill-Bates" }]
-license = "MIT"
+license = "MPL-2.0"
 license-files = ["LICENSE"]
 dependencies = [
-    "argon2-cffi>=25.1",
-    "cryptography>=50.0.2",
-    "fastapi>=0.139",
-    "jinja2>=3.1.6",
-    "markdown==3.11.3",
-    "nh3==0.3.7",
-    "pydantic>=2.13",
-    "pydantic-settings>=2.14",
-    "starlette>=1.7",
-    "uvicorn>=0.51",
+    "gillbates-github-release-checker @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-github-release-checker-v0.3.5#subdirectory=packages/github-release-checker",
+    "gillbates-influxdb-client @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-influxdb-client-v0.18.0#subdirectory=packages/influxdb-client",
+    "gillbates-logging @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-logging-v0.17.5#subdirectory=packages/logging",
+    "gillbates-questdb-client @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-questdb-client-v0.22.0#subdirectory=packages/questdb-client",
+    "gillbates-rct-history @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-history-v0.5.1#subdirectory=packages/rct-history",
+    "gillbates-rct-protocol @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-rct-protocol-v0.7.1#subdirectory=packages/rct-protocol",
+    "gillbates-shutdown-handler @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-shutdown-handler-v0.15.3#subdirectory=packages/shutdown-handler",
+    "gillbates-sqlite-toolkit @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-sqlite-toolkit-v0.6.3#subdirectory=packages/sqlite-toolkit",
+    "gillbates-tsdb-sqlite @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-tsdb-sqlite-v0.2.6#subdirectory=packages/tsdb-sqlite",
+    "gillbates-watchdog @ git+https://github.com/Gill-Bates/python-libraries.git@gillbates-watchdog-v0.2.1#subdirectory=packages/watchdog",
+    "argon2-cffi==25.1.0",
+    "cryptography==51.0.1",
+    "fastapi==0.168.5",
+    "httpx2==2.18.2",
+    "jinja2==3.1.6",
+    "markdown==3.11.5",
+    "nh3==0.3.8",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "starlette==1.11.2",
+    "uvicorn==0.58.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28",
-    "hypothesis>=6.156",
-    "pytest>=8.3",
-    "pytest-asyncio>=1.4",
-    "ruff>=0.17",
+    "httpx==0.29.0",
+    "hypothesis==6.179.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-xdist==3.9.0",
+    "ruff==0.17.8",
 ]
 docs = [
-    "mkdocs==1.6.1",
-    "mkdocs-git-revision-date-localized-plugin==1.7.0",
-    "mkdocs-material==9.8.1",
-    "mkdocs-minify-plugin==0.8.0",
+    "zensical==0.1.8",
 ]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.catalog" = ["*.json"]
+"app.security" = ["*.json"]
 "app.admin" = ["templates/*.html", "static/*", "static/**/*", "*.json"]
 "app.api" = ["docs_static/*"]
 
@@ -79,6 +88,6 @@ extend-ignore = ["EXE001", "S101"]
 "app/optimizer/models.py" = ["TRY004"]
 "app/optimizer/align.py" = ["TRY004"]
 "app/optimizer/greedy.py" = ["TRY004"]
-# Every interpolated value goes through literal()/ident() or int() (defined in this module), so
+# Every interpolated value goes through quote_literal()/quote_ident() or int(), so
 # S608 is a reviewed false positive here.
 "app/export/questdb_admin.py" = ["S608"]

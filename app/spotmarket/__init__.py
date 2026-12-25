@@ -2,6 +2,7 @@
 #
 # app/spotmarket/__init__.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Spot-market price providers: a separate configuration domain next to the Energy Manager.

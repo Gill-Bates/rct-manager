@@ -2,6 +2,7 @@
 #
 # tests/test_optimizer_models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Invariant coverage for the pure energy-optimizer contracts."""
@@ -359,7 +360,7 @@ def test_require_aware_rejects_naive_offsetless_and_non_datetime_values(
 
 
 def test_is_aware_matches_the_strict_rule() -> None:
-    from app.clock import is_aware
+    from app.core.clock import is_aware
 
     assert is_aware(datetime(2026, 1, 1, tzinfo=UTC))
     assert not is_aware(datetime(2026, 1, 1))  # noqa: DTZ001
@@ -377,6 +378,6 @@ def test_is_aware_matches_the_strict_rule() -> None:
     ],
 )
 def test_is_valid_iana_zone(name: str, expected: bool) -> None:
-    from app.clock import is_valid_iana_zone
+    from app.core.clock import is_valid_iana_zone
 
     assert is_valid_iana_zone(name) is expected

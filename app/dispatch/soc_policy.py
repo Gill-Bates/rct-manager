@@ -2,6 +2,7 @@
 #
 # app/dispatch/soc_policy.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Per-device policy for deriving the device-level SoC target from the business stop goal.

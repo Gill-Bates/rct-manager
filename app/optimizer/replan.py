@@ -2,6 +2,7 @@
 #
 # app/optimizer/replan.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Replan trigger detection for the Dry-Run plan: a pure function and a documented contract.
@@ -28,7 +29,7 @@ from datetime import datetime
 from enum import StrEnum
 from itertools import pairwise
 
-from app.clock import require_aware
+from app.core.clock import require_aware
 from app.optimizer.models import PlanBasis, SlotSeries
 
 

@@ -2,6 +2,7 @@
 #
 # tests/test_energy_store.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Dispatch store energy-mode and SoC-target-policy tables: fresh-schema shape and fail-closed reads.

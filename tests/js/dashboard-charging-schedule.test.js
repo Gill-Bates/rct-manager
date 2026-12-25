@@ -1,6 +1,7 @@
 //
 // tests/js/dashboard-charging-schedule.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the "Charging schedule" dashboard widget: plan status states, gap-free uneven

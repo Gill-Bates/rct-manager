@@ -2,6 +2,7 @@
 #
 # tests/e2e/run_server.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Start the gateway for browser E2E runs against an isolated database and a simulated inverter.
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from app.api.app_factory import create_app
 from app.api.server import run_server
-from app.config import Settings
+from app.core.config import Settings
 
 SECRET = "e2e-" + "x" * 48
 

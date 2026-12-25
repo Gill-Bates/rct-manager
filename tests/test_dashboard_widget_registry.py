@@ -2,6 +2,7 @@
 #
 # tests/test_dashboard_widget_registry.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Anti-drift guard for the dashboard widget registry.
@@ -41,6 +42,26 @@ def test_widget_ids_json_is_well_formed():
 def test_python_allowlist_set_equals_the_shared_id_source():
     """_DASHBOARD_WIDGETS (hand-written literal, no import-time IO) set-equals widget_ids.json."""
     assert _DASHBOARD_WIDGETS == frozenset(_load_widget_ids())
+
+
+def test_dashboard_template_has_each_registry_widget_once():
+    import re
+
+    from app.admin.ui import _TEMPLATES
+
+    html = _TEMPLATES.env.get_template("dashboard.html").render(page="dashboard", version="test", nav=())
+    ids = re.findall(r'data-widget-id="([^"]+)"', html)
+    assert len(ids) == len(set(ids))
+    assert set(ids) == _DASHBOARD_WIDGETS
+
+
+@pytest.mark.parametrize(("status", "calibrating"), [(0x008, True), (0x400, True), (0, False), (0x1000, False)])
+def test_calibration_status_bits_match_dashboard_labels(status, calibrating):
+    from app.admin.battery_diagnostics import CALIBRATING_STATUS_BITS
+    from app.gateway.battery_inventory import BATTERY_STATUS2_BITS
+
+    assert bool(status & CALIBRATING_STATUS_BITS) is calibrating
+    assert bool(any(status & bit for bit, label in BATTERY_STATUS2_BITS.items() if label == "Calibrating")) is calibrating
 
 
 def test_validate_dashboard_layout_accepts_every_registry_id():

@@ -9,21 +9,25 @@ business API access stays denied until the admin creates one in the GUI.
 
 The root page redirects to login. The first start generates a one-time password for `admin`
 (8 characters, exactly one special character) and prints it in clear text in the boxed
-`FIRST START` block on stdout, so it can be copied from the console. It appears only on this
-initial bootstrap, never on later restarts; if missed, reset the admin account (there is no file
-to read it from). Console output is persisted and centrally collected (systemd, Docker,
+`FIRST START` block on stdout, so it can be copied from the console. As long as the password has
+not been changed, every start replaces it with a new one and prints that one; the previous one
+stops working. Restart the container to get a new password. After the first password change,
+no start prints a password. Console output is persisted and centrally collected (systemd, Docker,
 Kubernetes), so the password may remain in log history, a deliberately accepted tradeoff.
 
-The first login permits only password change (at least 8 characters) and logout. Admin sessions
+The first login permits only password change (at least 8 characters) and logout. After that, accept
+the usage notice (**Enduser Agreement**); until then the administration API refuses other requests,
+also with a PAT. Admin sessions
 use HttpOnly cookies, CSRF protection and login throttling. Disabling API authentication never
 disables GUI authentication. No token is issued automatically; PATs are created only by the admin
 in the GUI.
 
-Under **Settings → Session**, set the GUI session lifetime to 0–7 days. The factory default is
-**1 day** from sign-in. **0** disables automatic server-side expiry for new GUI logins; the browser
+Under **Settings → Session**, use the slider to select **1–7 days** or **Unlimited**, then select
+**Apply changes**. The factory default is
+**1 day** from sign-in. **Unlimited** (stored as `0`) disables automatic server-side expiry for new GUI logins; the browser
 still controls how long it keeps the session cookie, and logout or a password change invalidates
 the session. Shortening the lifetime also limits existing sessions from their original sign-in
-time. Increasing it or choosing 0 does not revive an expired session or extend the cookie or
+time. Increasing it or choosing **Unlimited** does not revive an expired session or extend the cookie or
 original expiry of an existing finite session; sign in again to use the new duration. This setting
 does not affect PATs or their separate expiry choices.
 
@@ -41,14 +45,14 @@ current value is accepted):
 - authentication and proxy trust: `auth_required`, `session_max_days`, `trusted_proxies`, `bind_address`,
   `behind_reverse_proxy`, `forwarded_header`, `metrics_require_token`, `metrics_trusted_sources`,
   `docs_public`;
-- `enable_write_support`, `devices`, `bind_port`, `log_level`;
+- `enable_write_support`, `devices`, `bind_port`;
 - export target and credentials: `db_type`, the InfluxDB/QuestDB host, port, TLS and credential
-  settings, and the QuestDB retention days (a PAT must not redirect metrics or shorten retention).
+  settings, and Internal/QuestDB retention days (a PAT must not redirect metrics or shorten retention).
   These stay readable for a PAT;
 - `enable_metrics_endpoint` while scrapes would not require a token.
 
 Create named PATs on the **API tokens** page with a `read` or `read/write` role and an expiry of 30
-days, 90 days (preselected), 1 year or never. Copy the secret with **Copy** when it is shown: it
+days, 90 days (preselected), 1 year or never. At most 32 tokens can exist. Copy the secret with **Copy** when it is shown: it
 cannot be retrieved later, and **Done** and the close button stay disabled until the copy
 succeeded. The list shows role badge, creation, last use (at most once per minute; `Never` if
 unused) and expiry; revoke tokens there. Records live in the encrypted SQLite admin database; raw
@@ -60,10 +64,10 @@ secrets are not stored.
 | `read/write` | Everything above, plus writes, actions and the vendor diagnostics area |
 
 Tokens are looked up by a keyed digest and appear in logs only as a short
-non-reversible id. The business rate limit counts per token id and source
-address. Admin GUI requests of a logged-in browser session are counted separately
-(`ADMIN_SESSION_RATE_LIMIT_*`, see [Environment](environment.md)), so GUI polling and API clients
-never share a budget.
+non-reversible id. The API rate limit is 60 requests per 60 s per token and source
+address. Requests of a logged-in admin browser session are counted separately (600 per 60 s),
+so GUI polling and API clients never share a budget. Five failed authentications within 5 minutes
+block the source address for 15 minutes.
 
 ## Opt-out
 

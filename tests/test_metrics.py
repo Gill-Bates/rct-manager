@@ -2,6 +2,7 @@
 #
 # tests/test_metrics.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Prometheus metrics: names and labels, HELP texts and unit conventions, StateSet series for enums."""
@@ -10,14 +11,14 @@ import logging
 import math
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
-from app.errors import ConfigError
+from app.core.errors import ConfigError
 from app.gateway.cache import MemoryCache
 from app.observability.exporter import DeviceView, EndpointView, MetricsExporter
 from app.observability.names import build_metric_names, metric_help
@@ -33,6 +34,23 @@ from tests.api_helpers import (
 )
 
 CATALOG = RegistryCatalog.from_file(make_settings().object_registry_path)
+
+
+def test_full_periodic_selection_keeps_energy_and_consumption_pins(caplog):
+    from app.api.app_factory import (
+        _CONSUMPTION_COUNTER_NAMES,
+        _ENERGY_METRIC_NAMES,
+        _with_energy_metric_names,
+    )
+    from app.scheduling.periodic import MAX_PERIODIC_PER_DEVICE
+
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    pinned = {*_ENERGY_METRIC_NAMES, *_CONSUMPTION_COUNTER_NAMES}
+    others = [entry.name for entry in catalog.entries() if entry.name not in pinned]
+    selection = others[: MAX_PERIODIC_PER_DEVICE - 2] + list(_CONSUMPTION_COUNTER_NAMES)
+    result = _with_energy_metric_names(selection, catalog)
+    assert len(result) == MAX_PERIODIC_PER_DEVICE
+    assert pinned <= set(result)
 
 
 NUMERIC = [e for e in CATALOG.entries() if e.value_type.value not in ("string", "object")]
@@ -70,6 +88,40 @@ def _parse(text: str) -> list[tuple[str, dict[str, str], float]]:
         assert len(labels) == (match["labels"] or "").count("=")
         rows.append((match["name"], labels, float(match["value"])))
     return rows
+
+
+@pytest.mark.parametrize("available", [None, False, True])
+def test_persistent_export_buffer_metrics_do_not_claim_unconfirmed_delivery(available) -> None:
+    stats = ServiceCounters(
+        export_enabled=True,
+        export_buffer_available=available,
+        export_buffer_records=3,
+        export_buffer_bytes=256,
+        export_buffer_rejected_records=2,
+        export_buffer_rejected_bytes=128,
+        export_buffer_oldest_unix=1000.0,
+    )
+    exporter = MetricsExporter(MemoryCache(10.0, 20.0), lambda: NOW, stats, [], [], {}, [])
+    text = exporter.render()
+    rows = {name: value for name, _labels, value in _parse(text)}
+    if available is None:
+        assert "rct_export_buffer_available" not in rows
+    else:
+        assert rows["rct_export_buffer_available"] == int(available)
+    if available:
+        assert rows["rct_export_buffer_records"] == 3
+        assert rows["rct_export_buffer_bytes"] == 256
+        assert rows["rct_export_buffer_rejected_records"] == 2
+        assert rows["rct_export_buffer_rejected_bytes"] == 128
+        assert rows["rct_export_buffer_oldest_timestamp_seconds"] == 1000.0
+    else:
+        assert "rct_export_buffer_records" not in rows
+        assert "rct_export_buffer_bytes" not in rows
+        assert "rct_export_buffer_rejected_records" not in rows
+        assert "rct_export_buffer_rejected_bytes" not in rows
+        assert "rct_export_buffer_oldest_timestamp_seconds" not in rows
+    assert 'rct_export_pushes_total{result="ok"} 0' in text
+    assert "rct_export_last_success_timestamp_seconds" not in rows
 
 
 @st.composite
@@ -205,7 +257,7 @@ async def test_metrics_are_reachable_without_token_when_the_scrape_token_is_not_
         assert (await h.client.get("/metrics")).status_code == 200
 
 
-HELP_CATALOG = RegistryCatalog.from_file(Path(__file__).parents[1] / "app/catalog/objects.json")
+HELP_CATALOG = RegistryCatalog.from_file(shipped_registry_path())
 
 
 HELP_NUMERIC = [e for e in HELP_CATALOG.entries() if e.value_type.value not in ("string", "object")]

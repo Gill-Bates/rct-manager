@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery dispatch API integration against the real RCT gateway and fake network."""
@@ -14,14 +15,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
 from app.admin.store import AdminStore
-from app.catalog.registry import RegistryCatalog
-from app.config import DeviceEntry
+from app.core.config import DeviceEntry
+from app.core.errors import DeviceApiError
 from app.dispatch.battery_facts import resolve_battery_facts
 from app.dispatch.models import DeviceLimits
 from app.dispatch.soc_policy import SocTargetMode, SocTargetPolicy
 from app.energy.models import EnergyMode, ModeRecord
-from app.errors import DeviceApiError
 from tests.api_helpers import (
     DISPATCH_WRITE_NAMES,
     HOST,
@@ -507,7 +510,7 @@ async def test_a_recovery_sweep_that_raises_leaves_the_app_not_ready_and_starts_
 
 def test_routers_import_max_power_w_from_limits_not_the_manager() -> None:
     """F2 port boundary (P3): the dispatch and energy routers, and the admin dispatch/energy API
-    modules, must take ``MAX_POWER_W`` from the owning ``app.limits`` module, not re-import it via
+    modules, must take ``MAX_POWER_W`` from the owning ``app.core.limits`` module, not re-import it via
     the concrete ``app.energy.manager`` service, so none keeps a dependency on the service
     implementation purely for a constant.
     """
@@ -515,7 +518,7 @@ def test_routers_import_max_power_w_from_limits_not_the_manager() -> None:
     import app.admin.energy_api as admin_energy
     import app.api.routers.dispatch as dispatch_router
     import app.api.routers.energy as energy_router
-    from app.limits import MAX_POWER_W as limits_value
+    from app.core.limits import MAX_POWER_W as limits_value
 
     modules = (dispatch_router, energy_router, admin_dispatch, admin_energy)
     for module in modules:
@@ -524,7 +527,7 @@ def test_routers_import_max_power_w_from_limits_not_the_manager() -> None:
         imported_from_limits = {
             alias.name
             for node in ast.walk(ast.parse(src))
-            if isinstance(node, ast.ImportFrom) and node.module == "app.limits"
+            if isinstance(node, ast.ImportFrom) and node.module == "app.core.limits"
             for alias in node.names
         }
         assert "MAX_POWER_W" in imported_from_limits
@@ -808,20 +811,119 @@ async def test_failed_graph_build_leaves_identity_bound_state_untouched(
         assert harness.runtime.devices["main"].host == HOST
 
 
+async def test_partial_graph_build_never_publishes_bindings_or_invalidates_live_caches(tmp_path, monkeypatch):
+    from app.api import app_factory
+    from app.core.errors import ReconfigurationBuildError
+
+    config = settings(
+        tmp_path, devices=[DeviceEntry(device_id="main", host=HOST, port=PORT)], enable_periodic_reads=False
+    )
+    async with running_app(config) as harness:
+        gateway = harness.runtime.gateway
+        await gateway.read_metric("main", "battery_soc", fresh=False)
+        bindings = gateway.device_bindings()
+        gateway._inventory_values["main"] = {"battery_module_sn_0": "old-module"}
+        gateway._inventory_state["main"] = {"battery_module_sn_0": "settled"}
+        cache_entry = gateway._cache.get(("main", "battery_soc"))
+        inventory = dict(gateway._inventory_values)
+        real_heartbeat = app_factory.Heartbeat
+        built = []
+
+        def heartbeat(*args, **kwargs):
+            assert gateway.device_bindings() == bindings
+            assert gateway._inventory_values == inventory
+            assert gateway._cache.get(("main", "battery_soc")) is cache_entry
+            built.append(True)
+            if len(built) == 2:
+                raise RuntimeError("second binding failed")
+            return real_heartbeat(*args, **kwargs)
+
+        monkeypatch.setattr(app_factory, "Heartbeat", heartbeat)
+        harness.runtime.settings = config.model_copy(
+            update={
+                "devices": [
+                    DeviceEntry(device_id="main", host="192.0.2.90", port=PORT),
+                    DeviceEntry(device_id="new", host="192.0.2.91", port=PORT),
+                ]
+            }
+        )
+        with pytest.raises(ReconfigurationBuildError, match="second binding failed"):
+            await harness.app.state.reconfigure_devices()
+        assert len(built) == 2
+        assert gateway.device_bindings() == bindings
+        assert gateway._inventory_values == inventory
+        assert gateway._cache.get(("main", "battery_soc")) is cache_entry
+        assert harness.runtime.devices["main"].host == HOST
+
+
+async def test_recovery_is_single_flight_and_a_swap_joins_it_before_restarting(tmp_path, monkeypatch):
+    from app.dispatch.controller import DispatchController
+
+    entered = [asyncio.Event(), asyncio.Event()]
+    release = [asyncio.Event(), asyncio.Event()]
+    completed = []
+    calls = []
+    loops = []
+    loop_started = asyncio.Event()
+
+    async def recover(self):
+        index = len(calls)
+        calls.append(index)
+        entered[index].set()
+        await release[index].wait()
+        completed.append(index)
+
+    async def run(self, device_id):
+        loops.append(device_id)
+        loop_started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(DispatchController, "recover", recover)
+    monkeypatch.setattr(DispatchController, "run", run)
+    config = settings(tmp_path, devices=[DeviceEntry(device_id="main", host=HOST, port=PORT)])
+    async with asyncio.timeout(10):
+        async with running_app(config, settle=False) as harness:
+            await entered[0].wait()
+            old_session, old_status = object(), object()
+            preserved_session, preserved_status = object(), object()
+            harness.app.state.energy_verification_sessions = {"main": old_session, "keep": preserved_session}
+            harness.app.state.energy_verification_status = {"main": old_status, "keep": preserved_status}
+            await harness.app.state.enable_dispatch()
+            await harness.app.state.enable_dispatch()
+            assert calls == [0] and loops == []
+            harness.runtime.settings = config.model_copy(
+                update={"devices": [DeviceEntry(device_id="new", host=HOST, port=PORT)]}
+            )
+            recovery = next(
+                task for task in harness.runtime.tasks if task.get_coro().__qualname__.endswith("._recover_dispatch")
+            )
+            swap = asyncio.create_task(harness.app.state.reconfigure_devices())
+            while not recovery.cancelling():
+                await asyncio.sleep(0)
+            assert calls == [0] and not completed and not swap.done()
+            release[0].set()
+            await swap
+            await entered[1].wait()
+            assert completed == [0] and loops == []
+            assert harness.app.state.energy_verification_sessions == {"keep": preserved_session}
+            assert harness.app.state.energy_verification_status == {"keep": preserved_status}
+            release[1].set()
+            await loop_started.wait()
+            await harness.app.state.enable_dispatch()
+            assert calls == [0, 1] and loops == ["new"]
+        assert all(task.done() for task in harness.runtime.tasks)
+
+
 async def test_a_device_added_after_a_removal_does_not_inherit_the_removed_ones_capabilities(
     tmp_path: Path,
 ) -> None:
     """remove -> save -> add without a device_id -> save hands the freed id "main" to new hardware;
     the removed device's verified capabilities and engineering mode must not follow that id.
     """
-    config = settings(
-        tmp_path, devices=[DeviceEntry(device_id="main", host=HOST, port=PORT)]
-    )
+    config = settings(tmp_path, devices=[DeviceEntry(device_id="main", host=HOST, port=PORT)])
     admin_write_token(config)
     async with running_app(config) as harness:
-        headers = await admin_session_headers(
-            harness.client, "replacement-test-password"
-        )
+        headers = await admin_session_headers(harness.client, "replacement-test-password")
         # The fixture verified "main"; engineering mode is switched on for the removed device.
         assert any(
             r.status.value == "verified"

@@ -2,6 +2,7 @@
 #
 # tests/test_admin_dashboard.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Dashboard layout storage and the /admin/api/dashboard-layout endpoints."""
@@ -23,8 +24,9 @@ from app.admin.energy_api import (
 )
 from app.admin.forecast_refresh import spot_config_key
 from app.api.app_factory import create_app
-from app.clock import SystemClock
-from app.config import Settings
+from app.core.clock import SystemClock
+from app.core.config import Settings
+from app.observability.stats import ServiceCounters
 from app.optimizer.models import SolarForecast, SolarForecastInterval
 from app.spotmarket.models import (
     SpotMarketConfig,
@@ -76,6 +78,76 @@ async def _logged_in(tmp_path) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
 
 
 _VALID_WIDGET = {"id": "pv-power", "x": 0, "y": 0, "w": 3, "h": 2, "visible": True}
+
+
+@pytest.mark.parametrize("available", [None, False, True])
+def test_internal_storage_status_reports_only_observed_values(available):
+    from app.admin.api import _tsdb_view
+
+    runtime = SimpleNamespace(settings=Settings(_env_file=None), stats=ServiceCounters(
+        export_enabled=True, internal_available=available, internal_series=3, internal_buffer_points=2,
+        internal_chunks=7, internal_raw_floor_us=0,
+    ))
+    status = _tsdb_view(runtime)
+    assert status["db_type"] == "internal" and status["configured"] is True
+    assert status["internal"]["available"] is available
+    assert status["internal"]["retention_days"] == 7
+    assert status["internal"]["series"] == (3 if available else None)
+    assert status["internal"]["chunks"] == (7 if available else None)
+    assert status["buffer"]["available"] is None
+
+
+@pytest.mark.asyncio
+async def test_dashboard_layout_defaults_visibility_without_placement(tmp_path):
+    async with _logged_in(tmp_path) as (client, csrf):
+        body = {"version": 1, "widgets": [{key: value for key, value in _VALID_WIDGET.items() if key != "visible"}]}
+        response = await client.put("/admin/api/dashboard-layout", headers={"X-CSRF-Token": csrf}, json=body)
+        assert response.status_code == 200
+        saved = response.json()["layout"]
+        assert saved["widgets"][0]["visible"] is True
+        assert "placed" not in saved["widgets"][0]
+        assert (await client.get("/admin/api/dashboard-layout")).json()["layout"] == saved
+
+
+@pytest.mark.parametrize("available", [None, False, True])
+def test_tsdb_buffer_status_keeps_unavailable_counts_unknown(available) -> None:
+    from app.admin.api import _tsdb_view
+
+    stats = ServiceCounters(
+        export_enabled=True,
+        export_buffer_available=available,
+        export_buffer_records=3,
+        export_buffer_bytes=256,
+        export_buffer_rejected_records=2,
+        export_buffer_rejected_bytes=128,
+        export_buffer_oldest_unix=1000.0,
+    )
+    runtime = SimpleNamespace(
+        settings=Settings(_env_file=None, db_type="questdb", questdb_hostname="localhost"),
+        stats=stats,
+    )
+    status = _tsdb_view(runtime)
+    assert status["buffer"]["available"] is available
+    assert status["healthy"] is False
+    assert status["last_success_at"] is None
+    if available:
+        assert status["buffer"] == {
+            "available": True,
+            "records": 3,
+            "bytes": 256,
+            "rejected_records": 2,
+            "rejected_bytes": 128,
+            "oldest_at": "1970-01-01T00:16:40+00:00",
+        }
+    else:
+        assert status["buffer"] == {
+            "available": available,
+            "records": None,
+            "bytes": None,
+            "rejected_records": None,
+            "rejected_bytes": None,
+            "oldest_at": None,
+        }
 
 
 def test_forecast_projection_converts_units_and_excludes_past_data():

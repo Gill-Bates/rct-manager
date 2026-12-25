@@ -2,6 +2,7 @@
 #
 # app/api/routers/vendor.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-specific diagnostics under ``/api/v1/vendor/rct``; not part of the neutral contract (Requirement 30)."""
@@ -18,7 +19,7 @@ from app.api.models_vendor import (
 )
 from app.api.problems import ErrorCode, problem_responses
 from app.api.runtime import Runtime, RuntimeDep
-from app.errors import DeviceApiError
+from app.core.errors import DeviceApiError
 from app.security.dependencies import require_vendor
 
 NOTE = "Vendor specific (RCT); not part of the vendor-neutral contract."
@@ -54,9 +55,8 @@ async def objects(runtime: RuntimeDep) -> list[VendorObjectDescriptor]:
             name=e.name,
             object_id=f"0x{e.object_id:08X}",
             protocol_data_type=e.data_type,
-            # expected_payload is None by contract for a variable-width string (registry.py); keep
-            # that None instead of defaulting it, which both loses the "variable width" information
-            # and would KeyError for a data_type absent from DEFAULT_WIDTHS (P3-1).
+            # expected_payload is None by contract for a variable-width string and for logger objects
+            # (response_type set); keep that None, since defaulting it would lose "variable width".
             effective_byte_width=e.expected_payload,
             idempotent_write=e.idempotent_write,
         )

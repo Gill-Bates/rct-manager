@@ -2,6 +2,7 @@
 #
 # app/api/routers/health.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """``/health`` (token-free) and ``/api/v1/readiness`` (Requirement 16, 27.9, 27.10)."""
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends
 from app.api.models import ReadinessResponse
 from app.api.problems import ErrorCode, ProblemError, problem_responses
 from app.api.runtime import READY_STATES, RuntimeDep
-from app.errors import DeviceApiError
+from app.core.errors import DeviceApiError
 from app.security.dependencies import require_read
 from app.security.tokens import Principal
 

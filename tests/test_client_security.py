@@ -2,6 +2,7 @@
 #
 # tests/test_client_security.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Client-facing security boundaries: source address resolution, request body limit, secrets kept out of the read API."""
@@ -13,12 +14,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 from starlette.datastructures import Headers
+from starlette.requests import ClientDisconnect, Request
 
 from app.api.body_limit import MAX_BODY_BYTES, BodyLimitMiddleware
 from app.api.middleware import RequestContextMiddleware
-from app.catalog.registry import RegistryCatalog
-from app.errors import ConfigError
+from app.core.errors import ConfigError
 from app.security.allowlist import Allowlist
 from app.security.client_ip import ClientIpResolver
 from tests.api_helpers import make_settings, running_app, write_fixtures
@@ -44,8 +47,8 @@ SECRET = {
 
 
 def test_shipped_files_do_not_contain_the_wifi_password() -> None:
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     assert "wifi_password" not in {e.name for e in catalog.entries()}
     assert allowed.entry("wifi_password") is None
     assert "wifi_authentication_method" in {
@@ -55,8 +58,8 @@ def test_shipped_files_do_not_contain_the_wifi_password() -> None:
 
 async def test_wifi_password_is_unknown_over_the_read_api() -> None:
     settings = make_settings(
-        object_registry_path=ROOT / "app/catalog/objects.json",
-        write_allowlist_path=ROOT / "app/catalog/default_write_allowlist.json",
+        object_registry_path=shipped_registry_path(),
+        write_allowlist_path=ROOT / "app/security/default_write_allowlist.json",
     )
     async with running_app(settings, settle=False) as h:
         single = await h.client.get("/api/v1/devices/main/metrics/wifi_password")
@@ -184,7 +187,7 @@ async def test_oversized_declared_body_without_token_is_413_not_401(tmp_path) ->
     )
 
 
-async def test_oversized_chunked_body_is_413(tmp_path) -> None:
+async def test_oversized_chunked_body_is_413(tmp_path, caplog) -> None:
     async def chunks():
         for _ in range(MAX_BODY_BYTES // 65536 + 2):
             yield b"x" * 65536
@@ -192,6 +195,87 @@ async def test_oversized_chunked_body_is_413(tmp_path) -> None:
     async with running_app(_settings(tmp_path), authorize=False) as h:
         response = await h.client.put(URL, content=chunks())
     assert response.status_code == 413 and response.json()["code"] == "invalid_request"
+    assert not any(record.levelno >= logging.ERROR and record.name == "app.access" for record in caplog.records)
+
+
+@pytest.mark.parametrize("consumer", ["body", "stream"])
+async def test_streaming_body_limit_completes_one_413_without_a_false_abort(consumer, caplog):
+    async def inner(scope, receive, send):
+        request = Request(scope, receive)
+        if consumer == "body":
+            await request.body()
+        else:
+            async for _ in request.stream():
+                pass
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    chunks = iter([b"123", b"456"])
+
+    async def receive():
+        return {"type": "http.request", "body": next(chunks), "more_body": True}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "PUT",
+        "path": URL,
+        "headers": [],
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("test", 80),
+        "app": SimpleNamespace(state=SimpleNamespace()),
+    }
+    with caplog.at_level(logging.DEBUG, logger="app.access"):
+        await RequestContextMiddleware(BodyLimitMiddleware(inner, max_bytes=4))(scope, receive, send)
+    assert [message["status"] for message in sent if message["type"] == "http.response.start"] == [413]
+    assert sent[-1]["type"] == "http.response.body" and not sent[-1].get("more_body", False)
+    assert json.loads(sent[-1]["body"])["code"] == "invalid_request"
+    record = next(record for record in caplog.records if hasattr(record, "response_aborted"))
+    assert record.status == 413 and not record.response_aborted and record.levelno == logging.WARNING
+
+
+async def test_body_limit_does_not_swallow_a_real_client_disconnect():
+    async def inner(scope, receive, send):
+        await Request(scope, receive).body()
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    with pytest.raises(ClientDisconnect):
+        await BodyLimitMiddleware(inner)({"type": "http", "headers": []}, receive, _noop)
+
+
+async def test_body_limit_never_sends_a_second_status_after_streaming_response_started(caplog):
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await Request(scope, receive).body()
+
+    async def receive():
+        return {"type": "http.request", "body": b"oversized", "more_body": False}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "PUT",
+        "path": URL,
+        "headers": [],
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("test", 80),
+        "app": SimpleNamespace(state=SimpleNamespace()),
+    }
+    with pytest.raises(ClientDisconnect):
+        await RequestContextMiddleware(BodyLimitMiddleware(inner, max_bytes=4))(scope, receive, send)
+    assert [message["status"] for message in sent if message["type"] == "http.response.start"] == [200]
+    assert any(getattr(record, "response_aborted", False) for record in caplog.records)
 
 
 async def test_large_legal_body_passes_the_limit(tmp_path) -> None:

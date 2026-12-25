@@ -9,6 +9,7 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 | Service refuses to start                            | [Start refused](#the-start-is-refused)                             |
 | Cannot log in as `admin`                            | [First admin login](#first-admin-login)                            |
 | `/docs` answers 404                                 | [`/docs` 404](#docs-answers-404)                                   |
+| `/metrics` answers 404                              | [`/metrics` 404](#metrics-answers-404)                             |
 | Write, dispatch or Energy Manager routes answer 404 | [Writes 404](#write-endpoints-answer-404)                          |
 | 429 Too Many Requests                               | [429](#429-from-many-clients-behind-a-proxy)                       |
 | 503 `device_maintenance`                            | [Maintenance](#503-device_maintenance)                             |
@@ -21,14 +22,15 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 - **Likely cause:** the service listens on loopback inside the container, or `BIND_PORT` differs from
   the container side of the port mapping (also after changing the port in the GUI). A loopback bind in
   a container logs a warning at start.
-- **First check:** `docker compose -f docker/compose.yaml logs rct-api` for the bind warning.
-- **Fix:** set `BIND_ADDRESS=0.0.0.0` and the GUI option "behind reverse proxy", and keep `BIND_PORT`
-  equal to the container port of the mapping. See [Docker](getting-started/docker.md) and
+- **First check:** `docker compose -f docker/docker-compose.yaml logs rct-api` for the bind warning.
+- **Fix:** listen on `0.0.0.0`, enable the GUI option "behind reverse proxy", and keep `BIND_PORT`
+  equal to the container port of the mapping. After the first start, the address and port saved in
+  the GUI apply, not the variables. See [Docker](getting-started/docker.md) and
   [Network and TLS](configuration/network.md#listener-and-container-port).
 
 ## The start is refused
 
-- **First check:** `python -m app validate` (or `docker compose -f docker/compose.yaml run --rm
+- **First check:** `uv run --no-sync python -m app validate` (or `docker compose -f docker/docker-compose.yaml run --rm
   rct-api validate`).
 - **Typical causes and fixes:**
     - a GUI device list with more than one device without network id on the same endpoint: give each
@@ -39,16 +41,23 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 
 ## First admin login
 
-- **Likely cause:** the generated `admin` password is printed once, in the boxed `FIRST START` block
-  on stdout, when the admin account is created; restarts neither show nor replace it.
-- **First check:** the logs of the first start.
-- **Fix:** if missed, there is no file to read it from: reset the admin account. The first login
-  requires a password change. Keep database and `HMAC_SECRET` together when restoring a backup.
+- **Likely cause:** the one-time `admin` password was missed, or a later start replaced it. As long
+  as it has not been changed, every start prints a new password in the `FIRST START` block and the
+  previous one stops working.
+- **First check:** the log of the latest start.
+- **Fix:** restart the service and use the password from that start. After the first password change
+  no start prints a password.
 
 ## `/docs` answers 404
 
-- **Cause:** `/docs` and `/openapi.json` are served only with `DOCS_PUBLIC=true`.
-- **Fix:** set `DOCS_PUBLIC=true`.
+- **Cause:** `/docs` and `/openapi.json` are off by default.
+- **Fix:** enable the documentation on the GUI **Settings** page. The `DOCS_PUBLIC` variable only
+  sets the value at the very first start. Select **Apply changes** to save the GUI setting.
+
+## `/metrics` answers 404
+
+- **Cause:** the metrics endpoint is off by default.
+- **Fix:** switch it on on the GUI **Prometheus** page.
 
 ## Write endpoints answer 404
 
@@ -59,10 +68,10 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 ## 429 from many clients behind a proxy
 
 - **Likely cause:** all callers share the proxy address, so they share one rate-limit budget.
-- **Fix:** set `TRUSTED_PROXIES` and `FORWARDED_HEADER`; see
-  [Network and TLS](configuration/network.md).
+- **Fix:** set the trusted proxies and the forwarded header on the GUI **Settings** page; see
+  [Network and TLS](configuration/network.md#caller-address).
 - **Admin GUI:** it backs off by itself on a 429 and honours `Retry-After`; its requests use the
-  separate `ADMIN_SESSION_RATE_LIMIT_*` budget (see [Environment](configuration/environment.md)).
+  separate budget of 600 requests per 60 s.
 
 ## 503 `device_maintenance`
 
@@ -77,6 +86,17 @@ unsolicited frames, packet capture) is on [Transport Diagnostics](reference/tran
 - **Fix:** stop the other client or instance; see
   [Operation](operation.md#exclusive-access-to-port-8899). Values carry `stale`, `source` and
   `age_seconds`.
+
+## TSDB shows Unknown, Paused or Unavailable
+
+- **First check:** the selected backend and **Enable export** on **TSDB → Settings**, then its
+  **Caching** and **Log** tabs. Recording/export starts disabled even though Internal is selected.
+- **Internal:** enable recording and apply the interval and retention settings. Unknown means no
+  confirmed local write yet; Unavailable names a local storage error. Preserve `metrics-internal.db`
+  on the data volume; increasing retention cannot recover removed history.
+- **External target:** check reachability, TLS and credentials. Queued batches survive pauses and
+  restarts, but need sufficient free disk space; permanently rejected batches remain quarantined.
+  See [Metrics storage](configuration/export.md#failures).
 
 ## Read timeouts, reconnects or unexpected frames
 

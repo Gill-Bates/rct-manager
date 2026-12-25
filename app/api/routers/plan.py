@@ -2,6 +2,7 @@
 #
 # app/api/routers/plan.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Read-only charging-plan API (design Part 3).
@@ -23,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.problems import ErrorCode, problem_responses
-from app.api.runtime import RuntimeDep
+from app.api.runtime import Runtime, RuntimeDep
 from app.optimizer.models import EnergyAction, EnergyPlanSlot, ForecastBasis, ForecastConfidence
 from app.optimizer.service import DataAge, PlanningService, PlanView
 from app.security.dependencies import require_read
@@ -53,7 +54,7 @@ class PlanSlotResponse(BaseModel):
     reason: str
 
     @classmethod
-    def of(cls, slot: EnergyPlanSlot) -> "PlanSlotResponse":
+    def of(cls, slot: EnergyPlanSlot) -> PlanSlotResponse:
         return cls(
             start=slot.start,
             end=slot.end,
@@ -75,7 +76,7 @@ class DataAgeResponse(BaseModel):
     battery_seconds: float | None
 
     @classmethod
-    def of(cls, age: DataAge) -> "DataAgeResponse":
+    def of(cls, age: DataAge) -> DataAgeResponse:
         return cls(
             spot_seconds=age.spot_seconds,
             solar_seconds=age.solar_seconds,
@@ -150,6 +151,6 @@ async def get_plan(
     )
 
 
-def plan_active_slot(service: PlanningService, runtime: RuntimeDep) -> EnergyPlanSlot | None:
+def plan_active_slot(service: PlanningService, runtime: Runtime) -> EnergyPlanSlot | None:
     """The slot covering ``now`` via the scheduler, so an expired plan yields no active slot."""
     return service.scheduler.active_slot(runtime.clock.now())

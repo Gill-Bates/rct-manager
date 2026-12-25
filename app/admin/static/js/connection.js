@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/connection.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Server connection monitor: a heartbeat probes /health, and after repeated failures a blocking
@@ -14,7 +15,8 @@
   let reconnectModal = null;
   let activeController = null;
   let loginRedirected = false;
-  let pageHidden = document.visibilityState === 'hidden';
+   let pageHidden = document.visibilityState === 'hidden';
+   let requestEpoch = 0;
 
   const reconnectState = {
     active: false,
@@ -109,23 +111,29 @@
     }
   }
 
-  function reloadPage() {
+   function reloadPage() {
+     resetApplyState();
     clearReconnectTimer();
     clearHeartbeatTimer();
     window.location.reload();
   }
 
   function handlePingResponse(response) {
-    if (response.status === 401) {
-      redirectToLoginIfNeeded();
+     if (response.status === 401) {
+       resetApplyState();
+       clearReconnectTimer();
+       clearHeartbeatTimer();
+       redirectToLoginIfNeeded();
       return 'handled';
     }
     if (response.ok || response.type === 'opaque') {
       if (applyState.active && !applyState.sawDown && Date.now() - applyState.startedAt < APPLY_GRACE_MS) {
         return 'error'; // still the old listener: keep waiting for the switch
       }
-      if (applyState.target) {
-        window.location.replace(`${applyState.target}${window.location.pathname}`);
+       if (applyState.target) {
+         const target = applyState.target;
+         resetApplyState();
+         window.location.replace(`${target}${window.location.pathname}`);
         return 'handled';
       }
       if (reconnectState.active) {
@@ -136,7 +144,8 @@
       stopReconnectMode();
       return 'handled';
     }
-    return 'error';
+     if (applyState.active) applyState.sawDown = true;
+     return 'error';
   }
 
   function debugError(context, error) {
@@ -182,7 +191,10 @@
       : 'Waiting for the first attempt …';
   }
 
-  function stopReconnectMode() {
+   function stopReconnectMode() {
+    // An unrelated successful API request cannot confirm the listener switch.
+     if (applyState.active) return;
+     resetApplyState();
     clearReconnectTimer();
     reconnectState.active = false;
     reconnectState.inFlight = false;
@@ -194,7 +206,7 @@
     scheduleHeartbeat();
   }
 
-  async function probeReconnect() {
+   async function probeReconnect() {
     if (!reconnectState.active) return;
     if (reconnectState.inFlight) return;
     if (navigator.onLine === false) {
@@ -205,20 +217,25 @@
     }
 
     clearReconnectTimer();
-    reconnectState.inFlight = true;
-    try {
-      const response = await fetchPing({ timeoutMs: RECONNECT_PROBE_TIMEOUT_MS });
-      if (handlePingResponse(response) === 'handled') return;
-    } catch (error) {
+     reconnectState.inFlight = true;
+     const epoch = requestEpoch;
+     try {
+       const response = await fetchPing({ timeoutMs: RECONNECT_PROBE_TIMEOUT_MS });
+       if (epoch !== requestEpoch) return;
+       if (handlePingResponse(response) === 'handled') return;
+     } catch (error) {
+       if (epoch !== requestEpoch) return;
       // Keep polling while the server is down.
       if (applyState.active) applyState.sawDown = true;
       debugError('probe error', error);
-    } finally {
-      reconnectState.inFlight = false;
-      reconnectState.attempts++;
-      reconnectState.lastCheck = new Date();
-      updateReconnectHint();
-    }
+     } finally {
+       if (epoch === requestEpoch) {
+         reconnectState.inFlight = false;
+         reconnectState.attempts++;
+         reconnectState.lastCheck = new Date();
+         updateReconnectHint();
+       }
+     }
 
     if (reconnectState.active && !pageHidden) {
       const jitter = 0.8 + (Math.random() * 0.4);
@@ -240,9 +257,11 @@
       return;
     }
 
-    heartbeatState.inFlight = true;
-    try {
-      const response = await fetchPing({ timeoutMs: heartbeatState.timeoutMs });
+     heartbeatState.inFlight = true;
+     const epoch = requestEpoch;
+     try {
+       const response = await fetchPing({ timeoutMs: heartbeatState.timeoutMs });
+       if (epoch !== requestEpoch) return;
       if (handlePingResponse(response) === 'handled') {
         if (response.ok) {
           reconnectState.failCount = 0;
@@ -250,20 +269,25 @@
         }
         return;
       }
-    } catch (error) {
+     } catch (error) {
+       if (epoch !== requestEpoch) return;
       if (!startReconnectMode()) scheduleCompensatedHeartbeat(startedAt);
       debugError('heartbeat error', error);
       return;
-    } finally {
-      heartbeatState.inFlight = false;
+     } finally {
+       if (epoch === requestEpoch) heartbeatState.inFlight = false;
     }
 
     if (!startReconnectMode()) scheduleCompensatedHeartbeat(startedAt);
   }
 
   // Calm status for an intended switch: the page keeps its state and reloads once the service answers.
-  function beginApplying(target) {
-    if (applyState.active) return;
+   function beginApplying(target) {
+     if (applyState.active) return;
+     requestEpoch++;
+     abortActiveProbe();
+     heartbeatState.inFlight = false;
+     reconnectState.inFlight = false;
     applyState.active = true;
     applyState.target = target || null;
     applyState.startedAt = Date.now();
@@ -273,7 +297,8 @@
     const text = document.getElementById('reconnect-text');
     if (title) title.textContent = 'Applying settings …';
     if (text) text.textContent = 'The service is switching over. This page reconnects and reloads automatically.';
-    startReconnectMode(true);
+     startReconnectMode(true);
+     if (reconnectState.active) void probeReconnect();
   }
 
   function startReconnectMode(force = false) {
@@ -344,8 +369,9 @@
     scheduleHeartbeat(1000);
   }
 
-  function onPageHide() {
-    pageHidden = true;
+   function onPageHide() {
+     pageHidden = true;
+     requestEpoch++;
     abortActiveProbe();
     clearHeartbeatTimer();
     clearReconnectTimer();
@@ -353,8 +379,8 @@
     reconnectState.inFlight = false;
   }
 
-  function destroyReconnect() {
-    abortActiveProbe();
+   function destroyReconnect() {
+     resetApplyState();
     clearHeartbeatTimer();
     clearReconnectTimer();
     reconnectState.active = false;
@@ -368,12 +394,22 @@
       safeHideModal(reconnectModal);
       reconnectModal.dispose();
       reconnectModal = null;
-    }
+   }
+
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
     window.removeEventListener('pageshow', onPageShow);
-    window.removeEventListener('pagehide', onPageHide);
+     window.removeEventListener('pagehide', onPageHide);
+   }
+
+  function resetApplyState() {
+    requestEpoch++;
+    abortActiveProbe();
+    Object.assign(applyState, { active: false, target: null, startedAt: 0, sawDown: false });
+    reconnectState.pingUrl = '/health';
+    reconnectState.inFlight = false;
+    heartbeatState.inFlight = false;
   }
 
   document.addEventListener('visibilitychange', onVisibilityChange);

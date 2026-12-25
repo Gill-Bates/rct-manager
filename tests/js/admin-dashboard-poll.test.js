@@ -1,6 +1,7 @@
 //
 // tests/js/admin-dashboard-poll.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Failure handling of the dashboard poll (loadDashboard): HTTP 429 on an automatic poll is load

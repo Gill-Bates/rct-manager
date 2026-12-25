@@ -2,6 +2,7 @@
 #
 # app/admin/forecast_refresh.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Daily background refresh and database projections for the three-day energy forecasts.
@@ -27,7 +28,7 @@ from app.admin.store_threads import (  # noqa: F401 - re-exported for app_factor
     drain_store_threads,
     store_thread,
 )
-from app.clock import Clock, SystemClock
+from app.core.clock import Clock, SystemClock
 from app.energy.activity import EnergyActivity
 from app.optimizer.models import SolarForecast
 from app.spotmarket.base import (
@@ -277,7 +278,9 @@ class RetryBackoff:
 
     def failed(self, now: datetime) -> timedelta:
         self.failures += 1
-        delay = min(RETRY_BACKOFF_FIRST * 2 ** (self.failures - 1), RETRY_BACKOFF_MAX)
+        # Bound the exponent before multiplying: even a capped result can overflow the intermediate timedelta.
+        exponent = min(self.failures - 1, (RETRY_BACKOFF_MAX // RETRY_BACKOFF_FIRST).bit_length())
+        delay = min(RETRY_BACKOFF_FIRST * 2**exponent, RETRY_BACKOFF_MAX)
         self.next_attempt = now + delay
         return delay
 
@@ -562,7 +565,10 @@ async def _run_loop(
     key_of,
     event: asyncio.Event,
     activity: EnergyActivity | None = None,
+    *,
+    clock: Clock | None = None,
 ) -> None:
+    clock = clock or SystemClock()
     backoff = RetryBackoff()
     while True:
         if activity is not None and not activity.any_manual_active():
@@ -579,7 +585,7 @@ async def _run_loop(
         except Exception as exc:
             log.exception("Unexpected background forecast refresh failure")
             await _record(store, status_key, key, False, _error_text(exc))
-            wait = backoff.failed(datetime.now(UTC))
+            wait = backoff.failed(clock.now())
         try:
             await asyncio.wait_for(event.wait(), timeout=wait.total_seconds())
         except TimeoutError:
@@ -622,6 +628,7 @@ async def run_spot_market_refresh_loop(
         spot_config_key,
         event,
         activity,
+        clock=clock,
     )
 
 
@@ -658,4 +665,5 @@ async def run_solar_refresh_loop(
         solar_config_key,
         event,
         activity,
+        clock=clock,
     )

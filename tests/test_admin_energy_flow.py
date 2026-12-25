@@ -2,6 +2,7 @@
 #
 # tests/test_admin_energy_flow.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The read-only ``energy_flow`` projection on ``GET /admin/api/devices`` (dashboard stage 1).
@@ -16,9 +17,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
 from app.admin.store import AdminStore
-from app.catalog.registry import RegistryCatalog
 from tests.api_helpers import READ_TOKEN, float_payload, make_settings, running_app
 
 PUBLIC_READER = {"Authorization": f"Bearer {READ_TOKEN}"}

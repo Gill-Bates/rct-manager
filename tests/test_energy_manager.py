@@ -2,6 +2,7 @@
 #
 # tests/test_energy_manager.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The Energy Manager's business projection of the dispatch layer.
@@ -143,6 +144,7 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
+from app.core.errors import DeviceApiError, UnknownDevice
 from app.dispatch.capabilities import (
     CapabilityName,
     CapabilityRecord,
@@ -162,7 +164,6 @@ from app.energy.errors import EnergyRejected
 from app.energy.manager import EnergyManager
 from app.energy.models import ActionReason, EnergyDeviceStatus
 from app.energy.readings import DeviceReading, EnergyReadings, absent_readings
-from app.errors import DeviceApiError, UnknownDevice
 from tests.conftest import ManualClock
 from tests.test_dispatch_core import FakeDispatchGateway, controller, verified_registry
 

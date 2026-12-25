@@ -2,6 +2,7 @@
 #
 # app/energy/activity.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The one rule that decides whether the Energy Manager does any operational work.

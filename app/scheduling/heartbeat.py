@@ -2,6 +2,7 @@
 #
 # app/scheduling/heartbeat.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Heartbeat: a cheap read per device, skipped whenever the device already proved it is alive."""
@@ -10,7 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 
-from app.clock import Clock
+from app.core.clock import Clock
 from app.transport.counters import DeviceCounters
 
 log = logging.getLogger(__name__)

@@ -2,6 +2,7 @@
 #
 # tests/test_values_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Properties 14 (cache consistency), 17 (scalar share) and 18."""
@@ -12,17 +13,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import DataType
+from gillbates_rct_protocol.values import decode_value, encode_value, integer_bounds
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.catalog.registry import RegistryCatalog
-from app.config import DeviceEntry
-from app.errors import DecodeLengthMismatch, DeviceUnreachable, ProtocolError
+from app.core.config import DeviceEntry
+from app.core.errors import DecodeLengthMismatch, DeviceUnreachable, ProtocolError
 from app.gateway.base import StaleReason
 from app.gateway.cache import MemoryCache
 from app.gateway.rct import DeviceBinding, RctGateway
-from app.protocol.types import DataType
-from app.protocol.values import decode_value, encode_value, integer_bounds
 from app.scheduling.retry import RetryConfig
 from app.scheduling.serializer import AccessSerializer
 from app.security.allowlist import Allowlist

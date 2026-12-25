@@ -2,6 +2,7 @@
 #
 # tests/test_send_gate_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Properties 7 and 8: minimum pause at the send gate, one connection and one transaction per endpoint."""
@@ -10,12 +11,12 @@ import asyncio
 from datetime import timedelta
 from itertools import pairwise
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.config import DeviceKey, EndpointKey
-from app.protocol.frames import Frame
-from app.protocol.types import Command
+from app.core.config import DeviceKey, EndpointKey
 from app.transport.endpoint import EndpointConfig, TransportEndpoint
 from app.transport.send_gate import SendGate
 from app.transport.types import TransactionOrigin, TransactionRequest

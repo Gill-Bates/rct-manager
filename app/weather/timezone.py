@@ -2,6 +2,7 @@
 #
 # app/weather/timezone.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Provider-independent IANA timezone resolution from a geolocation.

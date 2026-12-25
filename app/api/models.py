@@ -2,6 +2,7 @@
 #
 # app/api/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-neutral response models (Requirement 30.1, 30.19, 30.21).
@@ -13,11 +14,11 @@ frame counter, lock state or periodic registration count.
 from datetime import datetime
 from typing import Literal
 
+from gillbates_rct_protocol.catalog.base import NeutralValueType
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, Field
 
-from app.catalog.base import NeutralValueType
 from app.gateway.base import DeviceState, StaleReason
-from app.protocol.values import ScalarValue
 
 __all__ = [
     "ActionResult",

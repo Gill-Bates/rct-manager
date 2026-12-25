@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_live_limit.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Live Charge Envelope: the ChargePowerLimit contract, freshness, the charge clamp and the
@@ -111,7 +112,7 @@ def test_charge_derate_flag_false_behaves_like_before() -> None:
 
 
 def test_charge_power_limit_rejects_a_tzinfo_without_a_utc_offset() -> None:
-    """P3-2 DRY: ChargePowerLimit must enforce the project's single awareness rule (app.clock), so a
+    """P3-2 DRY: ChargePowerLimit must enforce the project's single awareness rule (app.core.clock), so a
     datetime whose tzinfo is present but yields no UTC offset is rejected — the weaker tzinfo-not-None
     check would have accepted it."""
     from datetime import tzinfo

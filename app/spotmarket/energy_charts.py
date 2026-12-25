@@ -2,6 +2,7 @@
 #
 # app/spotmarket/energy_charts.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Fraunhofer Energy-Charts day-ahead price provider (API v2).
@@ -42,8 +43,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.clock import is_aware, is_valid_iana_zone
-from app.net import SameOriginRedirectHandler, retry_after_seconds
+from app.core.clock import is_aware, is_valid_iana_zone
 from app.spotmarket.base import SpotMarketConnectionError, SpotMarketNotAvailableYet, SpotMarketResponseError
 from app.spotmarket.models import (
     DEFAULT_BIDDING_ZONE,
@@ -58,6 +58,7 @@ from app.spotmarket.models import (
     SpotPriceInterval,
     SpotPriceSnapshot,
 )
+from app.utilities.net import SameOriginRedirectHandler, retry_after_seconds
 
 CURRENT_PRICE_URL = "https://api.energy-charts.info/v2/price_current"
 TODAY_PRICE_URL = "https://api.energy-charts.info/v2/price"
@@ -263,18 +264,20 @@ class EnergyChartsProvider:
                 with _OPENER.open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
                     return response.read(_MAX_RESPONSE_BYTES + 1)
             except HTTPError as exc:
-                if exc.code == 404 and urlsplit(request.full_url).path == urlsplit(ENERGY_CHARTS_URL).path:
-                    raise SpotMarketNotAvailableYet("Energy-Charts next-day prices are not published yet") from exc
-                if exc.code == 429 or 500 <= exc.code < 600:
-                    if attempt < _MAX_ATTEMPTS:
-                        self._sleep(retry_after_seconds(exc.headers.get("Retry-After") if exc.headers is not None else None))
-                        continue
-                    # Retry budget exhausted: a transient server/limit condition that did not clear
-                    # is "temporarily no data", a connection-class failure, never fabricated prices.
-                    raise SpotMarketConnectionError(
-                        f"Energy-Charts is unavailable after {attempt} attempts (HTTP {exc.code})"
-                    ) from exc
-                raise SpotMarketResponseError(f"Energy-Charts returned HTTP {exc.code}") from exc
+                # open() failed before entering the response context; the exception owns its stream.
+                with exc:
+                    if exc.code == 404 and urlsplit(request.full_url).path == urlsplit(ENERGY_CHARTS_URL).path:
+                        raise SpotMarketNotAvailableYet("Energy-Charts next-day prices are not published yet") from exc
+                    if exc.code == 429 or 500 <= exc.code < 600:
+                        if attempt >= _MAX_ATTEMPTS:
+                            # An exhausted transient failure is a connection error, never fabricated prices.
+                            raise SpotMarketConnectionError(
+                                f"Energy-Charts is unavailable after {attempt} attempts (HTTP {exc.code})"
+                            ) from exc
+                        delay = retry_after_seconds(exc.headers.get("Retry-After") if exc.headers is not None else None)
+                    else:
+                        raise SpotMarketResponseError(f"Energy-Charts returned HTTP {exc.code}") from exc
+                self._sleep(delay)
             except (URLError, TimeoutError, OSError) as exc:
                 reason = getattr(exc, "reason", None) or exc
                 raise SpotMarketConnectionError(f"Energy-Charts is unreachable: {reason}") from exc

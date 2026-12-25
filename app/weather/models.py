@@ -2,6 +2,7 @@
 #
 # app/weather/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Weather/solar configuration and the provider-owned endpoint metadata.
@@ -25,7 +26,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.clock import is_valid_iana_zone
+from app.core.clock import is_valid_iana_zone
 
 # Open-Meteo free Open-Access Forecast API. A fixed, trusted origin owned by the provider, never an
 # operator-editable field: a free-form URL would be an SSRF target (loopback, RFC1918, link-local
@@ -109,7 +110,7 @@ class WeatherConfig(BaseModel):
         return trimmed
 
     @model_validator(mode="after")
-    def _require_complete_when_enabled(self) -> "WeatherConfig":
+    def _require_complete_when_enabled(self) -> WeatherConfig:
         if not self.enabled:
             return self
         missing = [

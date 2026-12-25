@@ -1,6 +1,7 @@
 //
 // tests/js/dashboard-widgets.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Catalog guards for the dashboard widget registry. Run with Node's built-in runner:
@@ -151,6 +152,14 @@ test('three bottom-edge widgets (y=999, h=1) resolve to the default layout witho
   const result = mergeWithDefault(stored);
   assert.deepStrictEqual(plain(result), plain(DEFAULT_LAYOUT.map(defaultEntry)));
   assert.ok(result.every((entry) => entry.y + entry.h <= MAX_Y));
+});
+
+
+test('moving the second bottom-edge widget must keep its whole height within the server bound', () => {
+  assert.equal(separateOverlaps([
+    { id: 'a', x: 0, y: MAX_Y - 1, w: 1, h: 1, visible: true },
+    { id: 'b', x: 0, y: MAX_Y - 1, w: 1, h: 1, visible: true },
+  ]), null);
 });
 
 test('a single bottom-pinned widget that overflows the bound (y=MAX_Y, h=2) falls back to default', () => {

@@ -2,6 +2,7 @@
 #
 # app/observability/exporter.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Prometheus text exposition as a pure projection of cache and counters (Requirement 20).
@@ -17,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.errors import ConfigError
+from app.core.errors import ConfigError
 from app.gateway.cache import CacheFreshness, ValueStore, age_seconds
 from app.observability.stats import Histogram, ServiceCounters
 from app.transport.counters import EndpointCounters
@@ -144,7 +145,7 @@ class MetricsExporter:
         self._endpoints = list(views)
 
     @staticmethod
-    def _accumulate_histogram(into: "Histogram", source: "Histogram") -> None:
+    def _accumulate_histogram(into: Histogram, source: Histogram) -> None:
         """Add one histogram's observations into a carry-over histogram sharing the same bounds."""
         for i, n in enumerate(source.counts):
             into.counts[i] += n
@@ -239,6 +240,45 @@ class MetricsExporter:
                     "rct_export_last_success_timestamp_seconds", "gauge", "Unix time of the last successful push.",
                     [("rct_export_last_success_timestamp_seconds", "", self._service.export_last_success_unix)],
                 )
+            if self._service.export_buffer_available is not None:
+                family(
+                    "rct_export_buffer_available",
+                    "gauge",
+                    "Whether the persistent export buffer is available.",
+                    [("rct_export_buffer_available", "", int(self._service.export_buffer_available))],
+                )
+            if self._service.export_buffer_available:
+                family(
+                    "rct_export_buffer_records",
+                    "gauge",
+                    "Records awaiting confirmed delivery to the external database.",
+                    [("rct_export_buffer_records", "", self._service.export_buffer_records)],
+                )
+                family(
+                    "rct_export_buffer_bytes",
+                    "gauge",
+                    "Payload bytes awaiting confirmed delivery to the external database.",
+                    [("rct_export_buffer_bytes", "", self._service.export_buffer_bytes)],
+                )
+                family(
+                    "rct_export_buffer_rejected_records",
+                    "gauge",
+                    "Permanently rejected records retained in the persistent export quarantine.",
+                    [("rct_export_buffer_rejected_records", "", self._service.export_buffer_rejected_records)],
+                )
+                family(
+                    "rct_export_buffer_rejected_bytes",
+                    "gauge",
+                    "Payload bytes retained in the persistent export quarantine.",
+                    [("rct_export_buffer_rejected_bytes", "", self._service.export_buffer_rejected_bytes)],
+                )
+                if self._service.export_buffer_oldest_unix is not None:
+                    family(
+                        "rct_export_buffer_oldest_timestamp_seconds",
+                        "gauge",
+                        "Unix enqueue time of the oldest buffered record.",
+                        [("rct_export_buffer_oldest_timestamp_seconds", "", self._service.export_buffer_oldest_unix)],
+                    )
 
     def _device_families(self, family) -> None:
         name = "rct_device_request_duration_seconds"

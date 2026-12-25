@@ -1,5 +1,7 @@
 **/settings.env
 **/.env*
+# Local development compose file with host-specific network and paths
+**/compose-dev.yml
 
 # Python
 __pycache__/
@@ -16,6 +18,7 @@ data/
 .pytest_cache/
 .ruff_cache/
 *.zip
+*.backup
 
 # Documentation build output
 /site/
@@ -33,6 +36,34 @@ data/
 # live worktree as a gitlink (mode 160000), which looks like a stray submodule.
 .worktrees/
 
-# uv is not this project's dependency workflow (pip + pyproject.toml / Docker resolve deps).
-# Do not commit a uv lockfile: it would be a second, unused dependency resolution.
-uv.lock
+
+# Node tooling and Playwright output
+node_modules/
+test-results/
+playwright-report/
+artifacts/
+
+# Native extensions and coverage artifacts
+*.so
+*.pyd
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+# Locally built gillbates wheels (setup.conf)
+/wheels/
+
+# Build and release artifacts: wheels, checksums, image digests and scan reports
+*.whl
+SHA256SUMS
+/wheel-artifact/
+/digests/
+/trivy-*.json
+/trivy-*.status
+/trivy-*.log
+*.tar
+BUILD_INFO
+# Zensical cache and pages copied in for the docs build
+/.cache/
+/docs/changelog.md
+/docs/license.md

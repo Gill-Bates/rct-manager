@@ -2,6 +2,7 @@
 #
 # app/api/routers/dispatch.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery dispatch API (REQ-020..REQ-029)."""
@@ -15,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.api.problems import ErrorCode, ProblemError, problem_responses
 from app.api.runtime import Runtime, RuntimeDep
-from app.clock import is_aware
+from app.core.clock import is_aware
+from app.core.limits import MAX_POWER_W
 from app.dispatch.models import (
     DispatchCommand,
     DispatchMode,
@@ -26,7 +28,6 @@ from app.dispatch.models import (
     StopReason,
 )
 from app.energy.models import EnergyMode
-from app.limits import MAX_POWER_W
 from app.security.dependencies import require_write
 from app.security.tokens import Principal
 
@@ -68,7 +69,7 @@ class DispatchBody(BaseModel):
     expected_operation_id: str | None = Field(None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
-    def _mode_consistency(self) -> "DispatchBody":
+    def _mode_consistency(self) -> DispatchBody:
         if self.mode is DispatchMode.HOLD:
             if self.target_soc_percent is not None:
                 raise ValueError("target_soc_percent must be omitted for mode hold")
@@ -118,7 +119,7 @@ class DispatchStatusResponse(BaseModel):
     replaced: bool
 
     @classmethod
-    def from_domain(cls, status: DispatchStatus) -> "DispatchStatusResponse":
+    def from_domain(cls, status: DispatchStatus) -> DispatchStatusResponse:
         return cls(
             **{
                 name: getattr(status, name)

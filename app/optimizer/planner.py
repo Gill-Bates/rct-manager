@@ -2,6 +2,7 @@
 #
 # app/optimizer/planner.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The pure Dry-Run energy optimizer.
@@ -24,8 +25,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from app.clock import require_aware
-from app.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
+from app.core.clock import require_aware
+from app.core.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.optimizer.models import (
     DEFAULT_ASSUMED_CHARGE_EFFICIENCY,
     BatteryState,
@@ -237,7 +238,7 @@ class DynamicChargeOptimizer:
         discharge = min(-net_auto_wh, max_discharge_wh, max(0.0, soc_wh - reserve_wh))
         return soc_wh - discharge
 
-    def _step_slot(self, soc_wh: float, slot: "_Slot", limits: "_Limits") -> float:
+    def _step_slot(self, soc_wh: float, slot: _Slot, limits: _Limits) -> float:
         """Advance one slot's SoC through the single authoritative transition (:meth:`_step_soc`).
 
         Every site that walks the battery trajectory — deficit detection, charge placement and the
@@ -256,7 +257,7 @@ class DynamicChargeOptimizer:
         )
 
     def _soc_entering(
-        self, slots: list["_Slot"], index: int, start_wh: float, limits: "_Limits"
+        self, slots: list[_Slot], index: int, start_wh: float, limits: _Limits
     ) -> float:
         """SoC entering ``slots[index]`` after walking every earlier slot through :meth:`_step_slot`."""
         soc_wh = start_wh

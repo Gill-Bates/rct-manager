@@ -2,6 +2,7 @@
 #
 # tests/test_endpoint_lock.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Lock state: magic drops the connection, the probe after the cooldown uses a fresh one (Requirement 8.13)."""
@@ -9,8 +10,9 @@
 import asyncio
 from datetime import timedelta
 
-from app.errors import DeviceMaintenance
-from app.protocol.types import BOOTLOADER_MAGIC
+from gillbates_rct_protocol.types import BOOTLOADER_MAGIC
+
+from app.core.errors import DeviceMaintenance
 from app.transport.endpoint import EndpointConfig, EndpointState, TransportEndpoint
 from tests.conftest import ManualClock
 from tests.fakes import FakeNetwork

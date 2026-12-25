@@ -2,6 +2,7 @@
 #
 # tests/test_forecast_refresh.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """SQLite persistence and rolling refresh behavior for the spot and solar forecasts."""
@@ -669,6 +670,64 @@ def test_local_three_day_window_rejects_an_unknown_zone() -> None:
 class _FixedClock:
     def now(self):
         return NOW
+
+
+def test_retry_backoff_stays_bounded_after_one_hundred_failures():
+    backoff = RetryBackoff()
+    delays = [backoff.failed(NOW) for _ in range(100)]
+    assert delays[:5] == [timedelta(minutes=minutes) for minutes in (5, 10, 20, 40, 60)]
+    assert delays[5:] == [forecast_refresh.RETRY_BACKOFF_MAX] * 95
+    assert backoff.failures == 100
+    assert backoff.next_attempt == NOW + forecast_refresh.RETRY_BACKOFF_MAX
+    backoff.reset()
+    assert backoff.failed(NOW) == forecast_refresh.RETRY_BACKOFF_FIRST
+
+
+@pytest.mark.parametrize("solar", [False, True], ids=["spot", "solar"])
+@pytest.mark.parametrize("unexpected", [False, True], ids=["refresh-failed", "tick-raised"])
+def test_refresh_loops_keep_retrying_with_the_injected_clock(monkeypatch, solar, unexpected):
+    clock = SimpleNamespace(now=lambda: clock.wall, wall=NOW)
+    waits, failures, recorded = [], [], []
+    store = SimpleNamespace(get_refresh_status=lambda key: None)
+
+    async def unsuccessful_refresh():
+        return False
+
+    async def tick(store_, provider, config, now, backoff, *args):
+        assert now == clock.now()
+        assert backoff.failures == len(failures)
+        if failures:
+            assert backoff.next_attempt == now
+        failures.append(now)
+        if unexpected:
+            raise RuntimeError("provider failed")
+        plan = forecast_refresh.RefreshPlan(True, True, False, False, True, now)
+        return await forecast_refresh._evaluate(
+            store_, SPOT_STATUS_KEY, "key", plan, backoff, now, unsuccessful_refresh
+        )
+
+    async def record(*args):
+        recorded.append(args)
+
+    async def expire_wait(awaitable, timeout):
+        awaitable.close()
+        waits.append(timedelta(seconds=timeout))
+        clock.wall += timedelta(seconds=timeout)
+        if len(waits) == 100:
+            raise asyncio.CancelledError
+        raise TimeoutError
+
+    monkeypatch.setattr(forecast_refresh, "solar_refresh_tick" if solar else "spot_refresh_tick", tick)
+    monkeypatch.setattr(forecast_refresh, "_record", record)
+    monkeypatch.setattr(forecast_refresh.asyncio, "wait_for", expire_wait)
+    app = SimpleNamespace(state=SimpleNamespace(spotmarket_config=SPOT, weather_config=SOLAR))
+    loop = forecast_refresh.run_solar_refresh_loop if solar else run_spot_market_refresh_loop
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(loop(store, object(), app, asyncio.Event(), clock))
+    assert len(failures) == 100
+    assert waits[:5] == [timedelta(minutes=minutes) for minutes in (5, 10, 20, 40, 60)]
+    assert waits[5:] == [forecast_refresh.RETRY_BACKOFF_MAX] * 95
+    assert len(recorded) == (100 if unexpected else 0)
 
 
 class _SolarProvider:

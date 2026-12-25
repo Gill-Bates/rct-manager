@@ -2,6 +2,7 @@
 #
 # app/weather/http_json.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """One hardened JSON transport for the weather domain's fixed provider origins.
@@ -22,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import OpenerDirector, Request, build_opener
 
-from app.net import SameOriginRedirectHandler, retry_after_seconds
+from app.utilities.net import SameOriginRedirectHandler, retry_after_seconds
 from app.weather.base import WeatherConnectionError, WeatherResponseError
 
 REQUEST_TIMEOUT_SECONDS = 15
@@ -138,14 +139,17 @@ class JsonHttpClient:
                 with self._opener.open(request, timeout=self._timeout_seconds) as response:
                     return response.read(self._max_response_bytes + 1)
             except HTTPError as exc:
-                if exc.code == 429 or 500 <= exc.code < 600:
-                    if attempt < self._max_attempts:
-                        self._sleep(retry_after_seconds(exc.headers.get("Retry-After") if exc.headers is not None else None))
-                        continue
-                    raise WeatherConnectionError(
-                        f"{self._provider} is unavailable after {attempt} attempts (HTTP {exc.code})"
-                    ) from exc
-                raise WeatherResponseError(f"{self._provider} returned HTTP {exc.code}") from exc
+                # open() failed before entering the response context; the exception owns its stream.
+                with exc:
+                    if exc.code == 429 or 500 <= exc.code < 600:
+                        if attempt >= self._max_attempts:
+                            raise WeatherConnectionError(
+                                f"{self._provider} is unavailable after {attempt} attempts (HTTP {exc.code})"
+                            ) from exc
+                        delay = retry_after_seconds(exc.headers.get("Retry-After") if exc.headers is not None else None)
+                    else:
+                        raise WeatherResponseError(f"{self._provider} returned HTTP {exc.code}") from exc
+                self._sleep(delay)
             except (URLError, TimeoutError, OSError) as exc:
                 reason = getattr(exc, "reason", None) or exc
                 raise WeatherConnectionError(f"{self._provider} is unreachable: {reason}") from exc

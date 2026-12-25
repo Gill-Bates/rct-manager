@@ -2,6 +2,7 @@
 #
 # app/dispatch/base.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Ports for the battery dispatch domain (REQ-001)."""
@@ -64,7 +65,7 @@ class BatteryDispatchPort(Protocol):
 
     # Resets the capability evidence, engineering-mode switch and SoC-target policy of every given
     # device in one store transaction (identity-bound reset on a device-list reconfiguration).
-    async def reset_identity_bound_state(self, device_ids: "Iterable[str]") -> None: ...
+    async def reset_identity_bound_state(self, device_ids: Iterable[str]) -> None: ...
     def capabilities(self, device_id: str) -> tuple[CapabilityRecord, ...]: ...
     def device_limits(self, device_id: str) -> DeviceLimits | None: ...
     def soc_target_policy(self, device_id: str) -> SocTargetPolicy: ...

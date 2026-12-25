@@ -1,14 +1,16 @@
 //
 // app/admin/static/js/admin-settings-export.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
 
   const exportFields = [
-    { key: 'db_type', label: 'Database type', help: 'Target of the metrics export. The Prometheus endpoint (/metrics) is independent of it.', type: 'select', options: [['', 'Select ...'], ['influxdb_v2', 'InfluxDB 2'], ['questdb', 'QuestDB (Open Source)']] },
+    { key: 'db_type', label: 'Database type', help: 'Local storage or external metrics target. Prometheus is independent.', type: 'select', options: [['internal', 'Internal'], ['influxdb_v2', 'InfluxDB 2'], ['questdb', 'QuestDB (Open Source)']] },
     { key: 'metrics_export_enabled', label: 'Enable export', help: 'Pause pushing without losing the connection settings below.', type: 'toggle' },
     { key: 'metrics_export_interval_seconds', label: 'Export interval (seconds)', help: '5 to 3600.', type: 'number', min: 5, max: 3600, any: true },
+    { key: 'internal_retention_days', label: 'Retention (days)', help: '1 to 36500 days; local history only.', type: 'number', min: 1, max: 36500, backend: 'internal' },
     { key: 'influxdb_hostname', label: 'Hostname or URL', help: 'Host or http(s) URL without a path.', type: 'text', backend: 'influxdb_v2' },
     { key: 'influxdb_port', label: 'Port', help: 'Empty: default 8086 or the port of the URL.', type: 'number', min: 1, max: 65535, nullable: true, backend: 'influxdb_v2' },
     { key: 'influxdb_tls_enabled', label: 'Enable TLS', help: 'Use HTTPS for a plain host name.', type: 'toggle', backend: 'influxdb_v2' },
@@ -51,6 +53,7 @@
   function exportControl(field, onChange) {
     // The shared setting-row (label, control, .form-text) is used as built, like on every other page.
     const { wrap, control } = buildFieldControl(field, settingsDraft[field.key]);
+    if (field.type === 'secret') control.value = settingsDraft[field.key] || '';
     // A secret left empty keeps its current value server-side (the PUT handler drops ""), so an
     // empty box must not overwrite settingsDraft and must not autosave on every blur.
     if (field.key === 'metrics_export_enabled') control.disabled = exportEnabledSaving;
@@ -110,6 +113,7 @@
   const EXPORT_PAIRED_FIELDS = { questdb: [['questdb_username', 'questdb_password']] };
 
   function exportFieldFilled(key) {
+    if (settingsDraft[key] === null) return false;
     if (isSecretKey(key)) return Boolean(settingsDraft[key]) || Boolean(settingsDraft[`${key}_configured`]);
     const value = settingsDraft[key];
     return value !== undefined && value !== null && String(value).trim() !== '';
@@ -172,7 +176,7 @@
   function exportChangedKeys() {
     const type = settingsDraft.db_type || '';
     return exportPayloadKeys(type).filter((key) => (isSecretKey(key)
-      ? Boolean(settingsDraft[key])
+      ? Boolean(settingsDraft[key]) || (settingsDraft[key] === null && settingsCommitted[`${key}_configured`] === true)
       : JSON.stringify(blankToNull(settingsDraft[key])) !== JSON.stringify(blankToNull(settingsCommitted[key]))));
   }
 
@@ -205,8 +209,10 @@
 
   // The button is the only visible element of the form's action bar; its native disabled state
   // tells assistive technology that there is nothing (valid) to apply.
-  function refreshExportBar() {
-    const apply = $('export-apply');
+   function refreshExportBar() {
+     const clear = $('questdb-clear-credentials');
+     if (clear) clear.disabled = settingsSending || !exportFieldFilled('questdb_password') && !exportFieldFilled('questdb_username');
+     const apply = $('export-apply');
     if (!apply) return;
     const incomplete = Boolean(settingsDraft.metrics_export_enabled) && !exportReady(settingsDraft.db_type || '');
     apply.disabled = settingsSending || !exportDirty() || incomplete;
@@ -257,14 +263,121 @@
     return events.on('tsdb.log', (entry) => appendTsdbConsoleLine(consoleNode, entry));
   }
 
-  async function refreshTsdbRuntimeStatus() {
-    const data = await api('devices');
-    tsdbRuntimeStatus = data.tsdb || null;
+  let tsdbStatusController = null;
+  let tsdbStatusGeneration = 0;
+  let tsdbStatusFailed = false;
+  let tsdbCacheRefresh = null;
+  let tsdbViewCleanup = null;
+
+  async function refreshTsdbRuntimeStatus({ automatic = false } = {}) {
+    if (automatic && tsdbStatusController) return;
+    tsdbStatusController?.abort();
+    const controller = new AbortController();
+    const generation = ++tsdbStatusGeneration;
+    tsdbStatusController = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const data = await api('devices', { signal: controller.signal, background: true });
+      if (generation !== tsdbStatusGeneration) return;
+      tsdbRuntimeStatus = data.tsdb || null;
+      tsdbStatusFailed = !data.tsdb;
+    } catch (error) {
+      if (generation !== tsdbStatusGeneration) return;
+      tsdbStatusFailed = true;
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      if (generation === tsdbStatusGeneration) {
+        tsdbStatusController = null;
+        tsdbCacheRefresh?.();
+      }
+    }
   }
 
-  // Export fields autosave through the shared queueSettings/flushSettings path. The cards are plain
-  // settings cards (h2.h5 + setting rows) placed straight into the shared .settings-grid.
+  function tsdbCacheView(status, failed = false) {
+    if (status?.db_type === 'internal') {
+      const internal = status.internal;
+      const observed = !failed && status.export_enabled === true && internal?.available === true;
+      const count = (value) => observed && Number.isSafeInteger(value) && value >= 0 ? String(value) : 'Unknown';
+      const timestamp = (value) => {
+        const when = value !== null && value !== undefined ? new Date(value) : null;
+        return when && Number.isFinite(when.getTime()) ? fullTimestamp(when) : 'Unknown';
+      };
+      return {
+        state: failed ? 'Unknown: local storage status could not be read.'
+          : !status.export_enabled ? 'Paused: local recording is not running. Stored history is retained.'
+          : internal?.available === false ? 'Unavailable: the recorder could not write the local TSDB.'
+          : observed ? 'Available: last confirmed local storage observation.' : 'Unknown: no local storage observation.',
+        rows: [
+          ['Stored series', count(internal?.series)],
+          ['Uncompressed points', count(internal?.buffer_points)],
+          ['Compressed chunks', count(internal?.chunks)],
+          ['Retention (days)', Number.isSafeInteger(internal?.retention_days) ? String(internal.retention_days) : 'Unknown'],
+          ['Raw retention floor (UTC)', observed && Number.isSafeInteger(internal.raw_floor_us) ? timestamp(internal.raw_floor_us / 1000) : 'Unknown'],
+          ['Last confirmed local write (UTC)', failed ? 'Unknown' : timestamp(status.last_success_at)],
+          ['Local recording health', failed || !status.export_enabled ? 'Unknown' : status.healthy === true ? 'Healthy' : status.healthy === false ? 'Unhealthy' : 'Unknown'],
+        ],
+      };
+    }
+    const buffer = status?.buffer;
+    const observed = !failed && status?.configured === true && status.export_enabled === true && buffer?.available === true;
+    let state = 'Unknown: no local buffer observation.';
+    if (failed) state = 'Unknown: status request failed or returned no TSDB status. Retrying while Caching is visible.';
+    else if (status?.configured === false) state = 'Not configured: no active buffer observation. Existing queues are retained.';
+    else if (status?.export_enabled === false) state = 'Paused: export is not running. Existing queues are retained; previous observations are not current.';
+    else if (buffer?.available === false) state = 'Unavailable: the exporter could not observe the local buffer.';
+    else if (observed) state = 'Available: last reported local buffer observation.';
+    const count = (value) => observed && Number.isSafeInteger(value) && value >= 0 ? String(value) : 'Unknown';
+    const timestamp = (value) => {
+      const when = typeof value === 'string' && value ? new Date(value) : null;
+      return when && Number.isFinite(when.getTime()) ? fullTimestamp(when) : 'Unknown';
+    };
+    return {
+      state,
+      rows: [
+        ['Pending batch records', count(buffer?.records)],
+        ['Pending payload bytes', count(buffer?.bytes)],
+        ['Oldest queued (UTC)', observed ? (buffer.records === 0 ? 'None' : timestamp(buffer.oldest_at)) : 'Unknown'],
+        ['Quarantined batch records', count(buffer?.rejected_records)],
+        ['Quarantined payload bytes', count(buffer?.rejected_bytes)],
+        ['Last confirmed export (UTC)', failed ? 'Unknown' : timestamp(status?.last_success_at)],
+        ['External database health', failed || !status?.configured || !status.export_enabled ? 'Unknown'
+          : status.healthy === true ? 'Healthy' : status.healthy === false ? 'Unhealthy' : 'Unknown'],
+      ],
+    };
+  }
+
+  function renderTsdbCache() {
+    const view = tsdbCacheView(tsdbRuntimeStatus, tsdbStatusFailed);
+    const internal = tsdbRuntimeStatus?.db_type === 'internal';
+    const footnote = $('tsdb-cache-footnote');
+    if (footnote) footnote.textContent = internal
+      ? 'Internal stores numeric snapshots at capture time. Uncompressed points exclude compressed history; chunks are storage blocks, not sample counts. Retention is hour-aligned. External database selections use separate durable delivery queues and do not add to local history.'
+      : 'Counts refer to batch records, not metrics or samples. Sizes are payload bytes, not database file sizes. Oldest queued is the local enqueue time, not the sample timestamp. These are the exporter\'s last reported observations, not a fresh read of the local store. Local availability does not establish external database health.';
+    $('tsdb-cache-state').textContent = view.state;
+    $('tsdb-cache-stats').replaceChildren(...[
+      ['outgoing', internal ? 'Internal storage' : 'Outgoing buffer', view.rows.slice(0, 3)],
+      ['quarantine', internal ? 'Retention' : 'Quarantine', view.rows.slice(3, 5)],
+      ['external', internal ? 'Local recorder' : 'External target', view.rows.slice(5)],
+    ].map(([key, title, rows]) => {
+      const group = element('section');
+      const heading = element('h3', 'h6 mb-2', title);
+      heading.id = `tsdb-cache-${key}`;
+      group.setAttribute('aria-labelledby', heading.id);
+      const list = element('dl', 'metric-list');
+      list.append(...rows.map(([label, value]) => {
+        const row = element('div', 'metric-pair');
+        row.append(element('dt', '', label), element('dd', value === 'Unknown' ? 'text-secondary fw-normal' : '', value));
+        return row;
+      }));
+      group.append(heading, list);
+      return group;
+    }));
+  }
+
+  // Settings cards use the shared grid and Apply path; the static panes survive card rerenders.
   function renderExportSettings(host) {
+    tsdbViewCleanup?.();
     const rerender = () => preserveFocus(render);
     const knownField = (key) => exportFields.find((field) => field.key === key && exportFieldKnown(field));
     const card = (name, title, nodes, extraClass = '') => {
@@ -274,34 +387,96 @@
       section.append(body);
       return section;
     };
-    const groupCard = (group, title, type) => card(group.toLowerCase(), title,
-      exportFields.filter((field) => exportGroup(field.key) === group && exportFieldKnown(field) && exportFieldVisible(field, type))
-        .map((field) => exportControl(field, rerender)));
-    // The live log stream is tied to the console node currently on screen. Each render replaces that
-    // node, so the previous node's subscription is torn down first; when the console is not shown
-    // (export off or unconfigured) nothing stays subscribed and the EventSource closes.
+    const groupCard = (group, title, type) => {
+      const nodes = exportFields.filter((field) => exportGroup(field.key) === group && exportFieldKnown(field) && exportFieldVisible(field, type))
+        .map((field) => exportControl(field, rerender));
+      if (group === 'Database' && type === 'questdb') {
+        const clear = element('button', 'btn btn-outline-secondary', 'Clear credentials');
+        clear.type = 'button';
+        clear.id = 'questdb-clear-credentials';
+        clear.disabled = settingsSending || !exportFieldFilled('questdb_password') && !exportFieldFilled('questdb_username');
+        clear.addEventListener('click', () => {
+           settingsDraft.questdb_username = '';
+           settingsDraft.questdb_password = null;
+           settingsDraft.questdb_password_configured = false;
+          secretRevision.set('questdb_password', (secretRevision.get('questdb_password') || 0) + 1);
+          rerender();
+          queueExportSettings();
+        });
+        nodes.push(clear);
+      }
+      return card(group.toLowerCase(), title, nodes);
+    };
     let consoleUnsubscribe = null;
+    let cacheTimer = null;
+    let disposed = false;
+    const logPane = $('tsdb-pane-log');
+    const cachePane = $('tsdb-pane-caching');
+    const tabs = $('tsdb-tabs');
+    const consoleNode = element('div', 'tsdb-console');
+    consoleNode.id = 'tsdb-mini-console';
+    consoleNode.setAttribute('role', 'log');
+    consoleNode.setAttribute('aria-live', 'polite');
+    consoleNode.tabIndex = 0;
+    logPane.replaceChildren(card('console', 'Status & Log', [consoleNode]));
+    const cacheVisible = () => !disposed && cachePane.classList.contains('active') && !document.hidden;
+    const scheduleCache = () => {
+      clearTimeout(cacheTimer);
+      cacheTimer = null;
+      if (cacheVisible()) cacheTimer = setTimeout(pollCache, pollDelay(10000));
+    };
+    const pollCache = () => {
+      if (!cacheVisible()) return;
+      refreshTsdbRuntimeStatus({ automatic: true }).catch(() => { }).finally(scheduleCache);
+    };
+    const syncTabs = () => {
+      if (logPane.classList.contains('active') && !document.hidden) {
+        if (!consoleUnsubscribe) {
+          // A newly opened stream replays its bounded backlog, so do not duplicate the previous tail.
+          consoleNode.replaceChildren();
+          consoleUnsubscribe = startTsdbConsoleStream(consoleNode);
+        }
+      } else if (consoleUnsubscribe) { consoleUnsubscribe(); consoleUnsubscribe = null; }
+      clearTimeout(cacheTimer);
+      cacheTimer = null;
+      if (cacheVisible()) { renderTsdbCache(); pollCache(); }
+      else {
+        tsdbStatusGeneration += 1;
+        tsdbStatusController?.abort();
+        tsdbStatusController = null;
+      }
+    };
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      consoleUnsubscribe?.();
+      clearTimeout(cacheTimer);
+      tsdbStatusGeneration += 1;
+      tsdbStatusController?.abort();
+      tsdbStatusController = null;
+      tsdbCacheRefresh = null;
+      tabs.removeEventListener('shown.bs.tab', syncTabs);
+      document.removeEventListener('visibilitychange', syncTabs);
+      window.removeEventListener('pagehide', cleanup);
+    };
+    tsdbViewCleanup = cleanup;
+    tsdbCacheRefresh = () => { if (cacheVisible()) renderTsdbCache(); };
+    tabs.addEventListener('shown.bs.tab', syncTabs);
+    document.addEventListener('visibilitychange', syncTabs);
+    window.addEventListener('pagehide', cleanup);
     const render = () => {
-      if (consoleUnsubscribe) { consoleUnsubscribe(); consoleUnsubscribe = null; }
       const type = settingsDraft.db_type || '';
       const enabled = Boolean(settingsDraft.metrics_export_enabled);
       const cards = [card('control', 'Export to time-series database',
         [knownField('metrics_export_enabled'), enabled ? knownField('db_type') : null]
           .filter(Boolean).map((field) => exportControl(field, rerender)))];
-      if (enabled && type) {
-        const consoleNode = element('div', 'tsdb-console');
-        consoleNode.id = 'tsdb-mini-console';
-        consoleNode.setAttribute('role', 'log');
-        consoleNode.setAttribute('aria-live', 'polite');
-        // The console scrolls its own overflow; make it keyboard-focusable so a keyboard user can
-        // reach and scroll it, and so the :focus-visible ring in admin.css has something to show.
-        consoleNode.tabIndex = 0;
-        consoleUnsubscribe = startTsdbConsoleStream(consoleNode);
+      if (enabled && type === 'internal') {
+        cards.push(groupCard('Export', 'Local recording', type));
+      } else if (enabled && type) {
         cards.push(
           groupCard('Database', 'Target database settings', type),
           groupCard('Connection', 'Connection', type),
           groupCard('Export', 'Export settings', type),
-          card('console', 'Status & Log', [consoleNode], 'card-span-all'),
         );
       }
       host.replaceChildren(...cards);
@@ -311,7 +486,6 @@
       onApply: () => { applyExport().catch((error) => toast(messageFrom(error), 'danger')); },
     }));
     render();
+    renderTsdbCache();
+    syncTabs();
   }
-
-  // Mirrors the server-side host plausibility check `_HOST` in app/admin/api.py; keep the two in
-  // step. This is the client-side pre-check only — the server validates again on save (JS-02).

@@ -2,6 +2,7 @@
 #
 # tests/test_optimizer_greedy.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Tests for the deterministic greedy energy optimizer."""
@@ -11,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.limits import MAX_POWER_W, TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
+from app.core.limits import MAX_POWER_W, TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.optimizer.greedy import GreedyEnergyOptimizer
 from app.optimizer.models import (
     BatteryState,

@@ -2,6 +2,7 @@
 #
 # app/export/lineprotocol.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """InfluxDB line protocol, accepted by InfluxDB 2 (/api/v2/write) and QuestDB (/write)."""

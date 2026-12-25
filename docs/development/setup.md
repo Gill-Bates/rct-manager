@@ -1,43 +1,60 @@
 # Development Setup
 
+Use Python 3.14 (the project currently requires `>=3.14,<3.15`).
+
+The `gillbates-*` packages come from the private repository
+`Gill-Bates/python-libraries` and are pinned by git tag in `pyproject.toml`; `uv.lock` pins the rest.
+Installing needs `git`, [uv](https://docs.astral.sh/uv/) and a token with read access to that
+repository (`RELEASE_TOKEN` in CI, BuildKit secret `python_libraries_token` when building the wheels).
+CI builds the compiled wheels once per run and architecture (`docker/Dockerfile.wheels`) from the commits
+in `uv.lock`; the artifact holds `wheels/`, `checker/` and `SHA256SUMS`. The test job and the release image
+verify it with `tools/private_wheels.py verify` and install those same wheels, so what is tested is what ships.
+Locally, store git credentials once, for example with `gh auth setup-git`.
+
 ```sh
-python3.13 -m venv .venv
+uv sync --locked --extra dev
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e '.[dev]'
 ```
+
+After a change to the dependencies in `pyproject.toml`, run `uv lock`; CI fails on a stale
+`uv.lock` (`uv lock --check`). Never edit the lock by hand.
 
 ## Checks
 
 ```sh
-ruff check .
-python -m pytest -q
-python -m app validate
+uv run --no-sync ruff check .
+tools/run-limited.sh uv run --no-sync python -m pytest -q -n auto
+uv run --no-sync python -m app validate
 ```
 
-`validate` needs `HMAC_SECRET` (copy `settings.env.example` to `settings.env` or pass it in the
-environment). Tests live in `tests/`; `pytest` runs with `asyncio_mode = "auto"`, property tests use
+`validate` checks configuration, the object registry and the write allowlist without contacting an
+inverter. Local startup creates `HMAC_SECRET` in `settings.env` if needed. Tests live in `tests/`;
+`pytest` runs with `asyncio_mode = "auto"`, property tests use
 `hypothesis`.
 
-## Browser E2E (manual)
+## Browser E2E
 
-`tests/e2e/admin_flow.mjs` drives the administration GUI with Playwright against an isolated
-database and a simulated inverter (`tests/e2e/run_server.py`, `tests/e2e/fake_inverter.py`); it is
-not part of `pytest` or CI. Playwright must be installed outside the repository:
+The Playwright suite in `tests/e2e/` drives the administration GUI against an isolated database and a
+simulated inverter. It is not part of `pytest` or the release gate; the `browser` job of
+the CI workflow runs it. It needs Node.js 22 or newer and the dev
+dependencies from `package.json`.
 
 ```sh
-PLAYWRIGHT_DIR=<dir with node_modules/playwright> PYTHON=.venv/bin/python \
-  node tests/e2e/admin_flow.mjs <artifact-dir>
+npm ci --ignore-scripts
+tools/run-limited.sh npx playwright test --config tests/e2e/playwright.config.mjs --project chromium
 ```
 
-The driver reads the one-time admin password from the `One-time password:` line of the first-start
-banner of its own test server. `BROWSER` (`chromium`, `webkit`, `firefox`), `VIEWPORT_WIDTH` and
-`COLOR_SCHEME` (`light`, `dark`) select the matrix cell.
+`tools/run-limited.sh npm test` runs the Node unit tests within the shared local resource budget.
+Use the wrapper for full Python, Node and Playwright runs; select affected tests while implementing.
+The header of `tests/e2e/playwright.config.mjs` lists the
+environment variables (browsers, color schemes, workers, output and reports).
+
+`tests/e2e/admin_flow.mjs` and `harness.mjs` are the superseded walkthrough; nothing runs them.
 
 ## Run locally
 
 ```sh
-set -a && . ./settings.env && set +a && python -m app
+uv run --no-sync python -m app
 ```
 
 ## Build the documentation
@@ -45,21 +62,21 @@ set -a && . ./settings.env && set +a && python -m app
 The docs toolchain is the `docs` extra in `pyproject.toml`:
 
 ```sh
-python -m pip install -e '.[docs]'
-mkdocs serve -f docs/mkdocs.yml
-mkdocs build -f docs/mkdocs.yml --strict -d /tmp/rct-site
+uv sync --locked --extra docs
+cp CHANGELOG.md docs/changelog.md && cp LICENSE docs/license.md
+uv run --no-sync python tools/docs_nav_check.py
+uv run --no-sync zensical serve --config-file zensical.toml
+uv run --no-sync zensical build --config-file zensical.toml --strict --clean
 ```
 
 ## Continuous integration
 
 | Workflow | Purpose |
 | --- | --- |
-| `.github/workflows/ci.yml` | ruff, pytest, actionlint, shellcheck, `docker build --check`, manifest checks |
-| `.github/workflows/security.yml` | weekly Trivy rescan of the published `giiibates/rct-manager:latest` image, per platform, read-only |
-| `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan, deploy to GitHub Pages from `main` |
-| `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images, smoke-tests and scans each, publishes a multi-arch manifest to Docker Hub (`giiibates/rct-manager`) with an SBOM and provenance attestation, and creates the GitHub Release |
+| `.github/workflows/ci.yml` | calls `gate.yml`: the `gillbates-*` wheels (built once per architecture, secret `RELEASE_TOKEN`), then Ruff, pytest and Node unit tests (public Python dependencies from the hashed `uv export` of `uv.lock`, wheels only; the private packages from the verified wheel artifact), actionlint, shellcheck, `docker build --check`, manifest checks, source scan (Trivy CLI from `tools/install_trivy.py`: secrets and misconfiguration, verdict from `tools/trivy_report.py`); separate advisory browser jobs |
+| `.github/workflows/docs-build.yml` | strict docs build, link check, Trivy scan (complete report, verdict from `tools/trivy_report.py`), deploy to GitHub Pages from `main` |
+| `.github/workflows/release.yml` | tag-driven: validates the tag against `pyproject.toml`, builds native `linux/amd64` + `linux/arm64` images from the wheels the gate built and tested in the same run, smoke-tests and scans each by image ID, pushes it only while the tag still names that ID, builds the multi-arch index from the push digests on Docker Hub (`giiibates/rct-manager`), attests the index digest (own job), adds an SBOM and creates the GitHub Release with the scan verdicts |
 
 Push a tag `v<version>` matching `[project].version` in `pyproject.toml` to trigger a release;
 `docker/build.sh` stays the separate manual path for a local build or a push to a private
-registry (see [Docker](../getting-started/docker.md)). Dependency updates are proposed by
-Renovate (`.github/renovate.json`).
+registry (see [Docker](../getting-started/docker.md)).

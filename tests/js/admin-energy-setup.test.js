@@ -1,6 +1,7 @@
 //
 // tests/js/admin-energy-setup.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the Energy setup/expert panel's save discipline. Run with Node's built-in
@@ -282,6 +283,7 @@ function buildPanel(h, { apiImplOverride } = {}) {
   const revokeButton = buttonByText('Revoke verification');
 
   const limitForm = formOf(limitButton);
+  const verifyForm = formOf(verifyButton);
   const engineeringForm = formOf(engineeringButton);
   const policyForm = formOf(policyButton);
 
@@ -296,7 +298,7 @@ function buildPanel(h, { apiImplOverride } = {}) {
   return {
     panel, getDevice, setDevice: (d) => { current = d; },
     verifyButton, limitButton, engineeringButton, policyButton, revokeButton,
-    limitForm, engineeringForm, policyForm,
+    verifyForm, limitForm, engineeringForm, policyForm,
     policyMargin, maxCharge, maxDischarge, submit,
     allButtons: [verifyButton, revokeButton, limitButton, engineeringButton, policyButton],
   };
@@ -317,6 +319,33 @@ test('Basic hardware step reports background progress without a verification act
     assert.match(flatten(hardware).map((node) => node.textContent).join(' '), /Measurement unavailable/);
   }
   assert.equal(flatten(hardware).filter((node) => node.tagName === 'button').length, 0);
+});
+
+test('hardware verification requires a measured unit and sends and refills that unit', async () => {
+  const h = harness();
+  const puts = [];
+  const panel = buildPanel(h, { apiImplOverride: async (path, options) => {
+    if (options?.method === 'PUT') puts.push(JSON.parse(options.body));
+    return [];
+  } });
+  const nodes = flatten(panel.verifyForm);
+  const inputs = nodes.filter((node) => node.tagName === 'input');
+  const texts = inputs.filter((node) => node.type === 'text' || !node.type);
+  texts[0].value = 'Measured inverter'; texts[1].value = '1.0'; texts.at(-1).value = 'Measured hardware';
+  const numbers = inputs.filter((node) => node.type === 'number');
+  [2, 1, 1].forEach((value, index) => { numbers[index].value = String(value); });
+  inputs.filter((node) => node.type === 'checkbox').forEach((node) => { node.checked = true; });
+  const [unit, batterySign, gridSign] = nodes.filter((node) => node.tagName === 'select');
+  batterySign.value = gridSign.value = 'true';
+  await panel.submit(panel.verifyForm);
+  assert.equal(puts.length, 0);
+  assert.match(h.toasts.at(-1).message, /measured SoC target unit/);
+  unit.value = 'percent';
+  await panel.submit(panel.verifyForm);
+  assert.equal(puts[0].soc_target_unit, 'percent');
+  panel.panel.update(device({ capabilities: [{ name: 'write_path_convention', status: 'verified', soc_target_unit: 'ratio' }] }), false);
+  assert.equal(unit.value, 'ratio');
+  h.cleanup();
 });
 
 test('Finding 1: a second submit is refused and all four forms lock while a save is in flight', async () => {

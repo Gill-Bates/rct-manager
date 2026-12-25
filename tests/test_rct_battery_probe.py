@@ -2,6 +2,7 @@
 #
 # tests/test_rct_battery_probe.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The hardware diagnosis tool stays read-only by default; the periodic test is opt-in and confirmed."""
@@ -12,10 +13,10 @@ import socket
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command
 
-from app.protocol.frames import encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command
 from tests.e2e.fake_inverter import _by_object_id, _default_payload
 from tests.fakes import response_to
 

@@ -2,6 +2,7 @@
 #
 # app/energy/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The Energy Manager's command model and its business projection of the dispatch layer.
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from app import limits as _limits
+from app.core import limits as _limits
 from app.dispatch.models import (
     DispatchMode,
     DispatchState,

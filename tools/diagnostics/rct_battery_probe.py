@@ -2,6 +2,7 @@
 #
 # tools/diagnostics/rct_battery_probe.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Hardware diagnosis of battery_soc_target (0x8B9FF008) and battery capacity candidates.
@@ -40,20 +41,21 @@ from typing import Any
 if "app" not in sys.modules:
     sys.path.insert(0, os.getcwd())  # run from the repository root
 
+from gillbates_rct_protocol.types import Command
+
 from app.api.app_factory import (
     _MODULE_INVENTORY_NAMES,
     _build,
     _effective_periodic_names,
 )
-from app.clock import SystemClock
-from app.config import DeviceEntry, Settings, parse_devices
-from app.errors import DeviceApiError, DeviceTimeout, ProtocolError
+from app.core.clock import SystemClock
+from app.core.config import DeviceEntry, Settings, parse_devices
+from app.core.errors import DeviceApiError, DeviceTimeout, ProtocolError
 from app.gateway.battery_inventory import (
     _battery_module_slot_states,
     _battery_tower_present,
     _raw_battery_module_report,
 )
-from app.protocol.types import Command
 from app.transport.endpoint import EndpointState
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame
 

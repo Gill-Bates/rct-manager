@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-settings.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -12,7 +13,7 @@
   const settingFields = [
     { key: 'docs_public', label: 'API documentation', help: 'Serve the public API documentation at /docs.', group: 'Access', type: 'toggle' },
     { key: 'auth_required', label: 'Authentication required', help: 'Protects REST API requests with a bearer token. Does not affect this admin panel, which always requires login.', group: 'Access', type: 'toggle' },
-    { key: 'session_max_days', label: 'GUI session (days)', help: '0 = unlimited', group: 'Session', type: 'number', min: 0, max: 7 },
+    { key: 'session_max_days', label: 'GUI session (days)', help: 'Choose 1 to 7 days, or Unlimited at the end of the slider.', group: 'Session', type: 'number', min: 0, max: 7 },
     { key: 'enable_metrics_endpoint', label: 'Enable Metrics Endpoint', help: 'Serve the metrics at the Prometheus endpoint (/metrics).', group: 'Prometheus', type: 'toggle' },
     { key: 'metrics_require_token', label: 'Require token for metrics', help: 'Require a read token to scrape /metrics, except for trusted scrape peers.', group: 'Prometheus', type: 'toggle', requires: 'enable_metrics_endpoint' },
     { key: 'metrics_trusted_sources', label: 'Trusted scrape peers', help: 'IP addresses or CIDR networks, comma separated. These peers bypass the metrics token requirement.', group: 'Prometheus', type: 'list', requires: 'enable_metrics_endpoint' },
@@ -21,7 +22,6 @@
     { key: 'enable_write_support', label: 'Write access', help: 'Allow write requests for the approved parameters.', group: 'Write access', type: 'toggle' },
     { key: 'bind_address', label: 'Bind address', help: 'Address the service listens on.', group: 'Server', type: 'text' },
     { key: 'bind_port', label: 'Port', help: 'Port of the HTTP service, 1024 to 65535.', group: 'Server', type: 'number', min: 1024, max: 65535 },
-    { key: 'log_level', label: 'Log level', help: 'Verbosity of the server logs.', group: 'Server', type: 'select', options: ['DEBUG', 'INFO', 'WARNING', 'ERROR'] },
     { key: 'behind_reverse_proxy', label: 'Reverse proxy', help: 'Enable when a trusted proxy sits in front of the server.', group: 'Network', type: 'toggle' },
     { key: 'trusted_proxies', label: 'Trusted proxies', help: 'IP addresses or networks, comma separated.', group: 'Network', type: 'list' },
     { key: 'forwarded_header', label: 'Forwarded header', help: 'HTTP header carrying the original client address.', group: 'Network', type: 'text' },
@@ -41,10 +41,10 @@
   const CONTAINER_PORT_NOTE = 'This service runs in a container: changing the internal port changes neither the published Docker port mapping nor the BIND_PORT used by the container health check.';
   const CONTAINER_PORT_CONSEQUENCE = ' The container reports unhealthy, and the published port no longer reaches the service, until BIND_PORT in the environment or compose file matches and the port mapping is updated.';
 
-  // Changes that can lock the operator out of this UI or widen trust: confirmed before they autosave.
+   // Changes that can lock the operator out or widen trust require explicit confirmation.
   // Returns the confirmation text, or null when the field is harmless or the value did not change.
-  function riskyChange(key, next) {
-    if (JSON.stringify(next) === JSON.stringify(settingsDraft[key])) return null;
+   function riskyChange(key, next, previous = settingsDraft[key]) {
+     if (JSON.stringify(next) === JSON.stringify(previous)) return null;
     const target = () => `${key === 'bind_address' ? next : settingsDraft.bind_address}:${key === 'bind_port' ? next : settingsDraft.bind_port}`;
     if (key === 'bind_address' || key === 'bind_port') {
       return {
@@ -74,7 +74,14 @@
 
   // Puts a control back to the draft value after a declined confirmation (no change event fires).
   function restoreControl(control, value) {
-    if (control.type === 'checkbox') control.checked = Boolean(value);
+    if (control.id === 'setting-session_max_days') {
+      const days = Number(value ?? 1);
+      // The final slider position is Unlimited; the persisted value remains 0.
+      control.value = String(days === 0 ? 8 : days);
+      const text = days === 0 ? 'Unlimited' : `${days} ${days === 1 ? 'day' : 'days'}`;
+      control.parentElement.querySelector('output').textContent = text;
+      control.setAttribute('aria-valuetext', text);
+    } else if (control.type === 'checkbox') control.checked = Boolean(value);
     else control.value = Array.isArray(value) ? value.join(', ') : String(value ?? '');
   }
 
@@ -87,7 +94,9 @@
   const secretRevision = new Map();       // secret key -> monotonically increasing edit counter
   const sendRevisions = new Map();        // secret key -> revision snapshot of the in-flight request
   let settingsTimer = null;
-  let settingsSending = false;
+   let settingsSending = false;
+   let settingsConfirming = false;
+  let settingsReconnecting = false;
   let settingsInFlight = null;            // { promise, keys: Set<string>, sections: Set<string> }
 
   // Mirrors api.py:97 _SECRET_EDITABLE. NOT a suffix test: `metrics_require_token` is a boolean
@@ -109,7 +118,6 @@
   const SAVE_STATE_CLASSES = ['text-danger', 'text-secondary', 'text-warning-emphasis', 'text-success'];
   const lastIncompleteToast = new Map();  // id -> last incomplete message already toasted (no repeats)
   const saveSections = new Map();         // id -> { state, message, failure }
-  const anySection = (states) => [...saveSections.values()].some((entry) => states.includes(entry.state));
 
   const FAILURE_MESSAGES = {
     general: (reason) => `Not saved (${reason}). The value was restored — enter it again.`,
@@ -153,7 +161,6 @@
 
   function sectionAlert(id) { return sectionNotice(id, 'error'); }
 
-  function removeNotice(id, kind) { document.getElementById(`${NOTICE_IDS[kind]}-${id}`)?.remove(); }
 
   // Retry only where a retry can do something. `general` rolled the value back, so there is
   // nothing left to resend; `parameters` reloaded the server's list, so a retry would re-PUT the
@@ -204,6 +211,7 @@
       } else lastIncompleteToast.delete(id);
     }
     refreshExportBar();
+    refreshSettingsBar();
     const label = $('save-state');
     if (!label) return; // absent on tokens/about/login/change-password; the alerts above are independent
     let top = 'idle';
@@ -223,10 +231,36 @@
     return sectionAlert(section);
   }
 
-  // Only the autosaving 'general' settings use the debounce; the export group is sent by its Apply button.
-  function scheduleSettingsFlush() { clearTimeout(settingsTimer); settingsTimer = setTimeout(() => { flushSettings({ sections: ['general'] }).catch(() => { }); }, 450); }
+  function settingsControlsInvalid() {
+    return [...($('settings-sections')?.querySelectorAll('input, select') || [])]
+      .some((control) => control.getAttribute('aria-invalid') === 'true' || !control.checkValidity()
+        || (control.type === 'number' && control.value === ''));
+  }
+
+  function refreshSettingsBar() {
+    if (page !== 'settings') return;
+    const apply = $('settings-apply');
+    if (!apply) return;
+     const busy = settingsSending || settingsConfirming || settingsReconnecting;
+    apply.disabled = busy || !hasPending(['general']) || settingsControlsInvalid();
+    apply.setAttribute('aria-busy', String(busy));
+  }
+
+  // Settings and the export group use Apply; other general settings still autosave.
+  function scheduleSettingsFlush() {
+    if (page === 'settings') return;
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => { flushSettings({ sections: ['general'] }).catch(() => { }); }, 450);
+  }
 
   function queueSettings(key) {
+    if (page === 'settings') {
+      // Reverting during a save is still an edit: its in-flight value may become committed.
+      if (JSON.stringify(settingsDraft[key]) === JSON.stringify(settingsCommitted[key]) && !settingsInFlight?.keys.has(key)) pendingKeys.delete(key);
+      else pendingKeys.add(key);
+      setSectionState('general', settingsSending ? 'saving' : pendingKeys.size ? 'unsaved' : 'idle');
+      return;
+    }
     pendingKeys.add(key);
     setSectionState(sectionOf(key), 'unsaved');
     scheduleSettingsFlush();
@@ -245,7 +279,7 @@
     const allowed = (id) => (!wanted || wanted.has(id)) && !blocked.has(id);
     const keys = [...pendingKeys].filter((key) => allowed(sectionOf(key)));
     if (pendingExportGroup && allowed('export')) keys.push(...exportPayloadKeys(type));
-    return keys.filter((key) => !(isSecretKey(key) && !settingsDraft[key])); // an empty secret is never sent
+    return keys.filter((key) => !(isSecretKey(key) && (settingsDraft[key] === '' || settingsDraft[key] === undefined))); // null explicitly clears a secret
   }
 
   function hasPending(sections) { return keysFor(sections).length > 0; }
@@ -264,6 +298,24 @@
   // outside `sections` stay queued and do not influence the result; `sections: null` is the
   // debounced autosave, whose boolean is ignored.
   async function flushSettings({ sections = null } = {}) {
+     if (page === 'settings') {
+       if (settingsSending || settingsConfirming || settingsReconnecting || settingsControlsInvalid()) return false;
+       const risks = keysFor(sections).map((key) => riskyChange(key, settingsDraft[key], settingsCommitted[key])).filter(Boolean);
+       if (risks.length) {
+         settingsConfirming = true;
+         const locked = lockFormControls([$('settings-sections'), $('settings-actions')]);
+         refreshSettingsBar();
+         try {
+           for (const risk of risks) if (!(await confirmAction(risk))) return false;
+         } finally {
+           settingsConfirming = false;
+           unlockFormControls(locked);
+           refreshSettingsBar();
+         }
+       }
+       const saved = await sendSettings(sections).catch(() => false);
+      return saved && !hasPending(sections);
+    }
     let ok = true;
     for (let round = 0; round < FLUSH_ROUNDS; round += 1) {
       if (settingsSending) {
@@ -285,6 +337,7 @@
   // Synchronous wrapper: an async function cannot publish its own promise before its first await,
   // and "settingsSending is true the moment the caller returns" must hold without a microtask gap.
   function sendSettings(sections = null) {
+    if (page === 'settings' && (settingsSending || settingsReconnecting || settingsControlsInvalid())) return Promise.resolve(false);
     // The export group is re-validated here, at send time, so a configuration that became
     // incomplete inside the 450 ms window is never sent and a db_type switch cannot leak the
     // previous backend's fields.
@@ -313,37 +366,54 @@
   }
 
   function secretKeysIn(payload) { // only secrets the server actually stored
-    return Object.keys(payload).filter((key) => isSecretKey(key) && payload[key]);
+    return Object.keys(payload).filter((key) => isSecretKey(key) && (payload[key] || payload[key] === null));
   }
 
   async function sendSettingsInner(keys) {
     const sentSections = new Set(keys.map(sectionOf));
     const payload = Object.fromEntries(keys.map((key) => [key, structuredClone(settingsDraft[key])]));
     for (const key of keys) if (isSecretKey(key)) sendRevisions.set(key, secretRevision.get(key) || 0);
+    // Lock before the request starts; unblurred user edits must not race the saved snapshot or reload.
+    const locked = page === 'settings' ? lockFormControls([$('settings-sections'), $('settings-actions')]) : [];
     try {
       const result = await api('settings', { method: 'PUT', body: JSON.stringify(payload) });
       settingsCommitted = result.settings || { ...settingsCommitted, ...payload };
+      if (page === 'settings') {
+        for (const key of keys) {
+          if (!pendingKeys.has(key)) {
+            settingsDraft[key] = structuredClone(settingsCommitted[key]);
+            const control = $(`setting-${key}`);
+            if (control) restoreControl(control, settingsDraft[key]);
+          }
+        }
+        for (const key of pendingKeys) {
+          if (JSON.stringify(settingsDraft[key]) === JSON.stringify(settingsCommitted[key])) pendingKeys.delete(key);
+        }
+      }
       // A saved secret is dropped from the draft right away; otherwise the raw value stays in page
       // memory and keeps being resent on every later unrelated export-settings change. Gated by the
       // revision, so an older response cannot clear a value typed while the request was in flight.
       for (const key of secretKeysIn(payload)) {
-        settingsDraft[`${key}_configured`] = true;
         if (secretRevision.get(key) !== sendRevisions.get(key)) continue; // a newer value was typed meanwhile
+        settingsDraft[`${key}_configured`] = payload[key] !== null;
         settingsDraft[key] = '';
         const control = $(`setting-${key}`);
-        if (control) { control.value = ''; control.placeholder = SECRET_PLACEHOLDER; }
+        if (control) { control.value = ''; control.placeholder = payload[key] === null ? '' : SECRET_PLACEHOLDER; }
       }
       // Switching write access on makes the server approve the registers manual control needs.
       if (keys.includes('enable_write_support') && payload.enable_write_support) refreshWriteApprovals();
       if (page === 'prometheus') markPrometheusSaved();
-      for (const id of sentSections) setSectionState(id, 'saved');
+      for (const id of sentSections) setSectionState(id, page === 'settings' && hasPending(['general']) ? 'unsaved' : 'saved');
       if (page === 'tsdb' && sentSections.has('export')) {
         refreshTsdbRuntimeStatus().catch((error) => console.warn('Could not refresh TSDB status:', messageFrom(error)));
       }
-      if (result.applying) followListenerChange(result.settings || settingsCommitted);
-      else toast('Settings saved and active.');
+      if (result.applying) {
+        if (page === 'settings') settingsReconnecting = true;
+        followListenerChange(result.settings || settingsCommitted);
+      } else toast(page === 'settings' && hasPending(['general']) ? 'Settings applied. Newer changes remain unapplied.' : 'Settings saved and active.');
       return true;
     } catch (error) {
+      if (page === 'settings') settingsReconnecting = false;
       // A full renderSettings() would tear down and rebuild every section's DOM, including one the
       // operator was mid-edit on but that was never part of this save — losing focus and any input
       // in that unrelated section. Only the controls for the keys that actually failed are refreshed.
@@ -351,7 +421,17 @@
       try {
         const fresh = await api('settings');
         if (fresh.settings) settingsCommitted = structuredClone(fresh.settings);
-      } catch { /* keep the last known state */ }
+       } catch { /* keep the last known state */ }
+       if (payload.questdb_password === null && secretRevision.get('questdb_password') === sendRevisions.get('questdb_password')
+         && settingsDraft.questdb_username === payload.questdb_username) {
+         settingsDraft.questdb_username = settingsCommitted.questdb_username || '';
+         settingsDraft.questdb_password = '';
+         settingsDraft.questdb_password_configured = settingsCommitted.questdb_password_configured === true;
+         const username = $('setting-questdb_username');
+         const password = $('setting-questdb_password');
+         if (username) restoreControl(username, settingsDraft.questdb_username);
+         if (password) { password.value = ''; password.placeholder = settingsDraft.questdb_password_configured ? SECRET_PLACEHOLDER : ''; }
+       }
       for (const key of keys) {
         if (pendingKeys.has(key)) continue;  // re-queued during the request: that value wins
         if (isSecretKey(key)) continue;      // the committed view holds no raw secret, only _configured
@@ -359,15 +439,20 @@
         settingsDraft[key] = structuredClone(settingsCommitted[key]);
         const control = $(`setting-${key}`);
         if (!control) continue;
-        if (control.type === 'checkbox') control.checked = Boolean(settingsDraft[key]);
-        else control.value = Array.isArray(settingsDraft[key]) ? settingsDraft[key].join(', ') : String(settingsDraft[key] ?? '');
+        restoreControl(control, settingsDraft[key]);
       }
       const reason = messageFrom(error);
       for (const id of sentSections) reportSaveFailure(id, failureMessage(id, reason));
       return false;
     } finally {
+      if (page === 'settings' && !settingsReconnecting) unlockFormControls(locked);
       settingsSending = false;
       settingsInFlight = null;
+      if (page === 'settings') {
+        for (const key of pendingKeys) {
+          if (JSON.stringify(settingsDraft[key]) === JSON.stringify(settingsCommitted[key])) pendingKeys.delete(key);
+        }
+      }
       sendRevisions.clear();               // the map's lifetime is exactly this request
       renderSaveState();
       if (hasPending(['general'])) scheduleSettingsFlush(); // re-arm the 450 ms timer, no recursion
@@ -375,16 +460,22 @@
   }
 
   // Shared by settingControl() and exportControl(): builds the label/control/help structure for
-  // the common field types. `options` accepts either a flat value list (settingFields' log_level)
-  // or [value, text] pairs (exportFields); 'secret' only occurs in exportFields, 'list' only in
-  // settingFields, and both pass through harmlessly for the function that never uses them.
+  // the common field types. `options` accepts either a flat value list or [value, text] pairs;
+  // 'secret' only occurs in exportFields, 'list' only in settingFields, and both pass through
+  // harmlessly for the function that never uses them.
   function buildFieldControl(field, value) {
     const wrap = element('div', 'setting-row');
     const label = element('label', field.type === 'toggle' ? 'form-check-label' : 'form-label', field.label);
     const id = `setting-${field.key}`;
     label.htmlFor = id;
     let control;
-    if (field.type === 'select') {
+    if (field.key === 'session_max_days') {
+      control = element('input', 'form-range setting-range');
+      control.type = 'range';
+      control.min = '1';
+      control.max = '8';
+      control.step = '1';
+    } else if (field.type === 'select') {
       control = element('select', 'form-select');
       for (const option of field.options) {
         const [optionValue, text] = Array.isArray(option) ? option : [option, option];
@@ -392,9 +483,7 @@
         item.value = optionValue;
         control.append(item);
       }
-      // log_level is the only settingFields select and has no explicit "unset" option, so an
-      // absent value falls back to its documented default instead of selecting nothing.
-      control.value = field.key === 'log_level' ? String(value || 'INFO').toUpperCase() : String(value ?? '');
+      control.value = String(value ?? '');
     } else {
       control = element('input', field.type === 'toggle' ? 'form-check-input' : 'form-control');
       control.type = field.type === 'toggle' ? 'checkbox' : field.type === 'number' ? 'number' : field.type === 'secret' ? 'password' : 'text';
@@ -409,7 +498,24 @@
     const help = element('div', 'form-text', runningInContainer && field.key === 'bind_port' ? `${field.help} ${CONTAINER_PORT_NOTE}` : field.help);
     help.id = `${id}-help`;
     control.setAttribute('aria-describedby', help.id);
-    if (field.type === 'toggle') {
+    if (field.key === 'session_max_days') {
+      const output = element('output', 'badge text-bg-secondary');
+      output.id = `${id}-value`;
+      output.htmlFor = id;
+      label.classList.add('mb-0');
+      const heading = element('div', 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-2');
+      heading.append(label, output);
+      const scale = element('div', 'setting-range-scale small text-body-secondary');
+      scale.setAttribute('aria-hidden', 'true');
+      ['1', '2', '3', '4', '5', '6', '7', 'Unlimited'].forEach((text, index) => {
+        const tick = element('span', '', text);
+        tick.style.left = `${index * 100 / 7}%`;
+        scale.append(tick);
+      });
+      wrap.append(heading, control, scale, help);
+      restoreControl(control, value);
+      control.addEventListener('input', () => restoreControl(control, Number(control.value) === 8 ? 0 : Number(control.value)));
+    } else if (field.type === 'toggle') {
       const check = element('div', 'form-check form-switch d-flex align-items-center gap-2');
       check.append(control, label);
       wrap.append(check, help);
@@ -419,18 +525,22 @@
 
   function settingControl(field) {
     const { wrap, control } = buildFieldControl(field, settingsDraft[field.key]);
-    const onChange = async () => {
+     const onChange = async (event) => {
+       const typing = event?.type === 'input';
       let next;
-      if (field.type === 'number') {
-        const invalid = numberFieldInvalid(control, field);
-        if (invalid) { reportInvalid(control, invalid); return; }
+      if (field.key === 'session_max_days') {
+        next = Number(control.value) === 8 ? 0 : Number(control.value);
+        restoreControl(control, next);
+      } else if (field.type === 'number') {
+         const invalid = numberFieldInvalid(control, field);
+         if (invalid) { if (!typing) reportInvalid(control, invalid); refreshSettingsBar(); return; }
         clearInvalid(control);
         next = control.value === '' ? null : Number(control.value);
       } else if (field.type === 'toggle') next = control.checked;
       else if (field.type === 'list') next = control.value.split(',').map((item) => item.trim()).filter(Boolean);
       else next = control.value;
-      const risk = riskyChange(field.key, next);
-      if (risk && !(await confirmAction(risk))) { restoreControl(control, settingsDraft[field.key]); return; }
+       const risk = page === 'settings' ? null : riskyChange(field.key, next);
+      if (risk && !(await confirmAction(risk))) { restoreControl(control, settingsDraft[field.key]); refreshSettingsBar(); return; }
       settingsDraft[field.key] = next;
       queueSettings(field.key);
       if (page === 'prometheus') renderPrometheusSummary();
@@ -438,12 +548,15 @@
       // live — the toggle keeps the focus it had when it was operated. On the Prometheus page the
       // master lives in the top card and its dependents in #settings-sections, so only that host is
       // rebuilt; elsewhere the master and its dependents share one group card.
-      if (gatesOtherFields(field.key)) {
+       if (!typing && gatesOtherFields(field.key)) {
         if (page === 'prometheus') preserveFocus(rerenderPrometheusDependents);
         else preserveFocus(() => rerenderGroup(field.group));
       }
     };
     control.addEventListener('change', onChange);
+     if (page === 'settings' && ['text', 'number', 'list'].includes(field.type) && field.key !== 'session_max_days') {
+       control.addEventListener('input', () => onChange({ type: 'input' }));
+     }
     return wrap;
   }
 
@@ -483,6 +596,7 @@
     control.setCustomValidity(message);
     control.reportValidity();
     control.setCustomValidity(''); // otherwise the native state stays stuck invalid for a later valid edit
+    refreshSettingsBar();
   }
 
   function clearInvalid(control) {
@@ -491,5 +605,5 @@
     const node = document.getElementById(`${control.id}-error`);
     if (node) node.textContent = '';
     control.setAttribute('aria-describedby', `${control.id}-help`);
+    refreshSettingsBar();
   }
-

@@ -2,6 +2,7 @@
 #
 # tests/test_soc_target_policy.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The business stop goal and the device-level SoC target are two different numbers.
@@ -17,6 +18,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import (
     CapabilityName,
     CapabilityRecord,
@@ -30,7 +32,6 @@ from app.dispatch.soc_policy import (
     SocTargetPolicy,
     SocTargetPolicyRegistry,
 )
-from app.errors import DeviceApiError
 from app.gateway.base import WriteOutcome
 from app.gateway.conventions import RctBatteryPowerConvention, RctSocTargetConvention
 from app.gateway.rct_dispatch import RctDispatchGateway

@@ -174,7 +174,8 @@ body {
    gets the same top margin, collapsible <details> cards included. Never add mt-* to these.
    The Prometheus dependent-settings wrapper counts only while it holds its card: #main-content
    can be a flex column (no margin collapsing), so an empty wrapper must not add a second gap. */
-#main-content .page-heading~:is(.card, .settings-grid, .energy-grid, .energy-tabs, #export-actions, .prometheus-dependent-settings:not(:empty)),
+#main-content .page-heading~:is(.card, .settings-grid, .energy-grid, .energy-tabs, #export-actions, #settings-actions, .prometheus-dependent-settings:not(:empty)),
+#tsdb-pane-settings>#export-actions,
 #main-content .about-top-row~.card {
     margin-top: var(--rct-card-gap);
 }
@@ -1231,6 +1232,60 @@ body {
     grid-template-columns: repeat(auto-fit, minmax(max(min(19rem, 100%), calc((100% - 3 * var(--rct-card-gap)) / 4)), 1fr));
     gap: var(--rct-card-gap);
     align-items: stretch;
+}
+
+.settings-grid-two-columns {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+/* A readable measure and compact definition lists for grouped observations. */
+.content-measure {
+    max-width: 44rem;
+}
+
+.metric-list {
+    margin: 0;
+}
+
+.metric-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .25rem 1rem;
+    padding-block: .5rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.metric-pair dt,
+.metric-pair dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.metric-pair dt {
+    color: var(--bs-secondary-color);
+    font-weight: 500;
+}
+
+.metric-pair dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 576px) {
+    .metric-pair {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .metric-pair dd {
+        text-align: end;
+    }
+}
+
+@media (min-width: 768px) {
+    .settings-grid-two-columns {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 /* A card that takes a whole row of the settings grid. */
@@ -2367,6 +2422,81 @@ body {
     font-weight: 600;
 }
 
+.setting-range {
+    accent-color: var(--rct-brand);
+}
+
+.setting-range::-webkit-slider-thumb {
+    background-color: var(--rct-brand);
+}
+
+.setting-range::-moz-range-thumb {
+    background-color: var(--rct-brand);
+}
+
+.setting-range:focus::-webkit-slider-thumb {
+    box-shadow: 0 0 0 .25rem color-mix(in srgb, var(--rct-focus-ring) 35%, transparent);
+}
+
+.setting-range:focus::-moz-range-thumb {
+    box-shadow: 0 0 0 .25rem color-mix(in srgb, var(--rct-focus-ring) 35%, transparent);
+}
+
+.setting-range-scale {
+    position: relative;
+    margin: 0 .5rem;
+    min-height: 1.5rem;
+    padding-top: .5rem;
+    font-size: .75rem;
+}
+
+.setting-range-scale::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: .375rem;
+    background: repeating-linear-gradient(to right, var(--bs-secondary-color) 0 1px, transparent 1px calc(100% / 7));
+    border-right: 1px solid var(--bs-secondary-color);
+}
+
+.setting-range-scale span {
+    position: absolute;
+    top: .5rem;
+    text-align: center;
+    white-space: nowrap;
+    transform: translateX(-50%);
+}
+
+.setting-range-scale span:first-child {
+    text-align: left;
+    transform: none;
+}
+
+.setting-range-scale span:last-child {
+    text-align: right;
+    transform: translateX(-100%);
+}
+
+@media (max-width: 575.98px) {
+    .setting-range-scale {
+        min-height: 3rem;
+    }
+
+    .setting-range-scale span:last-child {
+        top: 1.875rem;
+    }
+}
+
+@media (forced-colors: active) {
+    .setting-range::-webkit-slider-thumb {
+        background-color: Highlight;
+    }
+
+    .setting-range::-moz-range-thumb {
+        background-color: Highlight;
+    }
+}
+
 /* Settings-grid cards give each option clear breathing room; the .setting-row hairline
    (border-top: var(--rct-line), dropped on :first-of-type) delimits one option from the next. Still
    compact enough that the TSDB page (cards, console and Apply bar) fits a 1536x864 viewport. */
@@ -2876,104 +3006,49 @@ samp,
     }
 }
 
-/* Change 4 — the Status & Log console fills the viewport down to the footer and tails INTERNALLY,
-   reaching the same full-height bottom boundary as the Inverters param-card.
-
-   MOBILE IS THE BASE: the page stays in ordinary document flow — there is no fixed shell height,
-   overflow:hidden, or pinned console. The document scrolls through the settings. The console itself
-   is capped at 18rem on narrow screens so a burst of log lines cannot push Apply changes arbitrarily
-   far down; its own overflow:auto keeps the log tail usable. Scroll input chains back to the document
-   when the console reaches either end.
-
-   AT >=38rem the viewport-pinned desktop layout takes over (media query below): the flex chain
-   from the content area down to the console node (#main-content -> .settings-grid -> console card ->
-   card-body -> console node) is shrinkable (flex + min-height:0) so the console's own overflow:auto
-   absorbs a long tail instead of the page growing. The shell height uses svh (small viewport height)
-   rather than dvh so showing/hiding browser chrome does not resize the pinned shell and jump the
-   layout. body{min-height:100dvh} is only a MINIMUM, so one viewport bound is still required; it is a
-   definite height on the UNZOOMED .app-shell (the sticky header, min-height 4.1rem, sits above it;
-   its padding-bottom already reserves the footer strip). Putting it on .app-shell rather than the
-   0.9-zoomed #main-content keeps it free of zoom rounding, so the page never gains a hairline
-   scrollbar. Scoped to :has(.tsdb-console) so design rule R11 — which only inspects param-* and
-   page-specific selectors — never matches it, and no other page is affected. */
-
-/* The console node keeps a readable minimum everywhere. On narrow screens the max-height rule below
-   caps its inner log region while the document remains in normal flow; at >=38rem flex:1 1 auto lets
-   it fill the pinned shell and tail internally. */
+/* Only active Log pins the shell; hidden log content must never constrain Settings or Caching. */
 #tsdb-mini-console {
     min-height: 6rem;
+    flex: 1 1 auto;
+    contain: size;
 }
 
-/* On a phone the document scrolls, so an unbounded console would grow with every log line and push
-   the Apply bar far down; cap it and let only the log tail scroll. Stack each line's fields so the
-   timestamp, logger and message remain readable instead of squeezing the message into a sliver. */
+/* Stack the log fields on phones instead of squeezing the message into a narrow column. */
 @media (max-width: 37.99rem) {
-    #tsdb-mini-console {
-        max-height: 18rem;
-    }
-
     #tsdb-mini-console .tsdb-console-line {
         grid-template-columns: minmax(0, 1fr);
         gap: .15rem;
     }
 }
 
-@media (min-width: 38rem) {
-    .app-shell:has(.tsdb-console) {
-        /* Viewport less the sticky header. svh (not dvh) keeps the pinned shell stable while browser
-           chrome shows/hides. The small extra margin absorbs the few-pixel difference between the
-           viewport unit and the header's measured height (and any rounding) so the document never
-           gains a hairline scrollbar. */
-        height: calc(100svh - 4.1rem - 0.6rem);
-        min-height: 0;
-        /* The footer is fixed (outside the shell) and the console scrolls internally, so there is
-           nothing meaningful to clip; this just contains any residual sub-pixel spill. */
-        overflow: hidden;
-    }
+.app-shell:has(#tsdb-pane-log.active) {
+    /* Keep the existing unzoomed viewport bound, including the header and rounding allowance. */
+    height: calc(100svh - 4.1rem - 0.6rem);
+    min-height: 0;
+    overflow: hidden;
+}
 
-    #main-content:has(.tsdb-console) {
-        display: flex;
-        flex-direction: column;
-        min-height: 0;
-        overflow: auto;
-    }
+#main-content:has(#tsdb-pane-log.active) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+}
 
-    #main-content:has(.tsdb-console)>.settings-grid {
-        flex: 1 1 auto;
-        /* Never shrink below the rows plus the console minimum: a shorter grid lets the cards spill
-           over the Apply bar below it, and #main-content scrolls instead. */
-        min-height: min-content;
-        /* At two or more columns the settings cards occupy two content rows (control+database+
-           connection, then export settings), so the third, full-width console row takes the surplus
-           while the cards keep their natural height. Below this breakpoint the grid is a single column
-           and the base natural row flow applies, so there is no overlapping max-width companion. */
-        grid-template-rows: repeat(2, min-content) minmax(8rem, 1fr);
-    }
+#main-content:has(#tsdb-pane-log.active)>#tsdb-tab-content {
+    flex: 1 1 auto;
+    min-height: min-content;
+    display: flex;
+    flex-direction: column;
+}
 
-    #main-content:has(.tsdb-console)>.settings-grid>.card-span-all:has(.tsdb-console) {
-        min-height: 0;
-        /* The full-width console card is the last child; pinning its end to the final grid line puts
-           it on the lone 1fr track whether the cards filled one row or two, so the console always
-           takes the surplus down to the footer and tails internally (TSDB root-cause fix). */
-        grid-row-end: -1;
-    }
-
-    #main-content:has(.tsdb-console)>.settings-grid>.card-span-all:has(.tsdb-console)>.card-body {
-        /* A flex column so the console node (not the h2 title) absorbs the card's surplus height. */
-        display: flex;
-        flex-direction: column;
-        min-height: 0;
-    }
-
-    /* The console node fills its card and tails internally: min-height:0 lets it shrink below content
-       so its own overflow:auto scrollbar (not the page) handles a long tail. */
-    #tsdb-mini-console {
-        flex: 1 1 auto;
-        /* size containment makes the log lines contribute no intrinsic height, so the grid's
-           min-content stays cards + this minimum and the console tails internally; the 6rem base
-           min-height keeps it readable. */
-        contain: size;
-    }
+#tsdb-pane-log.active,
+#tsdb-pane-log>.card,
+#tsdb-pane-log>.card>.card-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 /* Modal Consistency: every modal centres in the viewport by default (ported from wirebuddy's
@@ -3229,4 +3304,3 @@ body.is-reconnecting #reconnect-modal.show .reconnect-pulse {
         forced-color-adjust: none;
     }
 }
-

@@ -2,6 +2,7 @@
 #
 # app/dispatch/battery_facts.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Resolve verified battery facts and persisted expert overrides for planning."""

@@ -2,6 +2,7 @@
 #
 # app/scheduling/periodic.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Periodic read management: pas.period plus one READ PERIODICALLY request per object id."""
@@ -10,11 +11,12 @@ import asyncio
 import logging
 from collections.abc import Sequence
 
-from app.clock import Clock
-from app.config import DeviceKey
-from app.errors import ConfigError, DeviceApiError
-from app.protocol.types import Command, DataType
-from app.protocol.values import decode_value, encode_value
+from gillbates_rct_protocol.types import Command, DataType
+from gillbates_rct_protocol.values import decode_value, encode_value
+
+from app.core.clock import Clock
+from app.core.config import DeviceKey
+from app.core.errors import ConfigError, DeviceApiError
 from app.scheduling.serializer import AccessSerializer
 from app.transport.endpoint import EndpointState, TransportEndpoint
 from app.transport.types import TransactionOrigin, TransactionRequest, make_frame

@@ -2,11 +2,12 @@
 #
 # app/api/body_limit.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Request body size limit, enforced before FastAPI parses the body (Requirement 25.26)."""
 
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.problems import ErrorCode, FieldError, build_problem
@@ -71,23 +72,35 @@ class BodyLimitMiddleware:
 
         received = 0
         rejected = False
+        rejection_completed = False
+        response_started = False
 
         async def counting_receive() -> Message:
-            nonlocal received, rejected
+            nonlocal received, rejected, rejection_completed
             if rejected:
                 return {"type": "http.disconnect"}
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self._max:
+                    if response_started:
+                        raise ClientDisconnect  # The sent response must abort, not receive a second status line.
                     # FastAPI maps a failing receive to 400, so the 413 is sent here and the app sees a disconnect.
                     rejected = True
                     await self._reject(scope, receive, send)
+                    rejection_completed = True
                     return {"type": "http.disconnect"}
             return message
 
         async def guarded_send(message: Message) -> None:
+            nonlocal response_started
             if not rejected:
+                if message["type"] == "http.response.start":
+                    response_started = True
                 await send(message)
 
-        await self.app(scope, counting_receive, guarded_send)
+        try:
+            await self.app(scope, counting_receive, guarded_send)
+        except ClientDisconnect:
+            if not rejection_completed:
+                raise

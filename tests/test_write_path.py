@@ -2,6 +2,7 @@
 #
 # tests/test_write_path.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Write path: no values in logs, atomic write plus readback, actions without a WRITE answer, answer window, scaled integer bodies, allowlist type rules."""
@@ -13,13 +14,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import WRITE_COMMANDS, Command, DataType, FrameKind
 from pydantic import ValidationError
 
-from app.config import DeviceKey, EndpointKey, TokenRole
-from app.errors import DeviceTimeout, WriteRejected
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import WRITE_COMMANDS, Command, DataType, FrameKind
+from app.core.config import DeviceKey, EndpointKey, TokenRole
+from app.core.errors import DeviceTimeout, WriteRejected
 from app.security.allowlist import Allowlist, AllowlistEntry
 from app.transport.counters import EndpointCounters
 from app.transport.demux import Demultiplexer, PendingTransaction
@@ -243,11 +245,12 @@ async def test_reads_of_other_objects_keep_the_connection_after_one_miss() -> No
     await endpoint.close()
 
 
-async def test_a_late_answer_of_a_missed_read_cannot_answer_the_retry_of_the_same_object() -> (
-    None
-):
+async def test_a_late_answer_of_a_missed_read_cannot_answer_the_retry_of_the_same_object(
+    caplog,
+) -> None:
     """The protocol has no transaction id: answer #1 arriving after request #2 was sent would
     satisfy #2. The same object is therefore re-read only on a new connection."""
+    caplog.set_level(logging.INFO, logger="app.transport.endpoint")
     clock = AutoClock()
     net = FakeNetwork(clock)
     late = b"\x00\x00\x00\x2a"
@@ -267,6 +270,9 @@ async def test_a_late_answer_of_a_missed_read_cannot_answer_the_retry_of_the_sam
     second = await endpoint.execute(_request(Command.READ), response_timeout=0.05)
     assert not second.ok and isinstance(second.error, DeviceTimeout)
     assert endpoint.connection_epoch == 2 and first_writer.closed
+    # The reconnect before the re-read is logged with its reason, not silent.
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("unanswered_read_of_same_object" in m and "0x00001234" in m for m in messages)
     await endpoint.close()
 
 
@@ -500,8 +506,8 @@ SOC_TARGET_OBJECT_ID = 0x8B9FF008
 def _shipped_settings():
     """The scaled register only exists in the shipped catalog, so the tests write against it."""
     return make_settings(
-        object_registry_path=ROOT / "app/catalog/objects.json",
-        write_allowlist_path=ROOT / "app/catalog/default_write_allowlist.json",
+        object_registry_path=shipped_registry_path(),
+        write_allowlist_path=ROOT / "app/security/default_write_allowlist.json",
         enable_write_support=True,
         write_response_timeout_ms=100,
     )
@@ -612,14 +618,15 @@ def test_bool_on_a_scaled_register_stays_a_bool_in_the_encoder() -> None:
     """Directly on the encoder, because no shipped register is both scaled and t_bool: a bool must
     not be divided, which for t_float means it is rejected as a type mismatch, not silently scaled.
     """
-    from app.catalog.registry import RegistryCatalog
-    from app.clock import SystemClock
-    from app.errors import WriteRejected
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
+    from app.core.clock import SystemClock
+    from app.core.errors import WriteRejected
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import RctGateway
     from app.security.allowlist import Allowlist
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     gateway = RctGateway(
         catalog, MemoryCache(30, 30), SystemClock(), Allowlist({}, catalog)
     )
@@ -882,9 +889,10 @@ def test_load_allowlist_ignores_a_broken_file_when_write_support_is_off(
     whenever it merely existed, so a garbage file turned a read-only (writes-off) boot into a hard
     ConfigError. With writes off the result is now an empty allowlist and the file is never read.
     """
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import load_allowlist
-    from app.catalog.registry import RegistryCatalog
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
     from tests.api_helpers import REGISTRY_FIXTURE
 
     catalog = RegistryCatalog.from_file(REGISTRY_FIXTURE)
@@ -920,7 +928,7 @@ async def test_require_write_checks_write_support_before_the_role(
 ) -> None:
     from types import SimpleNamespace
 
-    from app.errors import InsufficientScope, WriteDisabled
+    from app.core.errors import InsufficientScope, WriteDisabled
     from app.security.dependencies import require_write
     from app.security.tokens import Principal
 

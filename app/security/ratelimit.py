@@ -2,6 +2,7 @@
 #
 # app/security/ratelimit.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Three independent rate counters (Requirement 13, 20.31, 20.32; ASVS v5.0.0-16.4.1).
@@ -16,8 +17,8 @@ import threading
 from collections import deque
 from ipaddress import IPv6Network, ip_address
 
-from app.clock import Clock
-from app.errors import RateLimited
+from app.core.clock import Clock
+from app.core.errors import RateLimited
 
 log = logging.getLogger(__name__)
 

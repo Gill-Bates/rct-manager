@@ -2,6 +2,7 @@
 #
 # app/api/routers/writes.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Write and action endpoints; always registered, refused per request while write support is off (Requirement 19).
@@ -15,14 +16,14 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from gillbates_rct_protocol.values import ScalarValue
 from pydantic import BaseModel, ConfigDict
 
 from app.api.models import ActionResult, WriteResult
 from app.api.problems import ErrorCode, problem_responses
 from app.api.runtime import Runtime, RuntimeDep
+from app.core.errors import DeviceApiError
 from app.energy.models import EnergyMode
-from app.errors import DeviceApiError
-from app.protocol.values import ScalarValue
 from app.security.dependencies import require_write
 from app.security.tokens import Principal
 

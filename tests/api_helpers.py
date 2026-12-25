@@ -2,6 +2,7 @@
 #
 # tests/api_helpers.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Builds the application in-process against the fake device network."""
@@ -18,12 +19,13 @@ from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
 from app.admin.store import AdminStore
 from app.api.app_factory import create_app
-from app.catalog.registry import RegistryCatalog
-from app.clock import SystemClock
-from app.config import DeviceEntry, Settings
+from app.core.clock import SystemClock
+from app.core.config import DeviceEntry, Settings
 from app.dispatch.capabilities import CapabilityName, CapabilityRecord, CapabilityStatus
 from app.dispatch.store import DispatchStore
 from app.gateway.base import DeviceState
@@ -45,7 +47,7 @@ READ_TOKEN = _fixed_pat("ReadToken")
 WRITE_TOKEN = _fixed_pat("WriteToken")
 
 
-ROOT_CATALOG = Path(__file__).resolve().parents[1] / "app" / "catalog" / "objects.json"
+ROOT_CATALOG = shipped_registry_path()
 REGISTRY_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "objects.json"
 
 
@@ -313,11 +315,7 @@ def dispatch_fixtures(directory: Path) -> dict[str, Path]:
         Path(make_settings().object_registry_path).read_text(encoding="utf-8")
     )
     present = {entry["name"] for entry in registry["entries"]}
-    production = json.loads(
-        (
-            Path(__file__).resolve().parents[1] / "app" / "catalog" / "objects.json"
-        ).read_text(encoding="utf-8")
-    )
+    production = json.loads(shipped_registry_path().read_text(encoding="utf-8"))
     required = set(DISPATCH_WRITE_NAMES + DISPATCH_READ_NAMES)
     registry["entries"].extend(
         entry

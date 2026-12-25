@@ -2,6 +2,7 @@
 #
 # app/optimizer/meter.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Meter-based household-consumption capture: counter deltas attributed to 15-minute buckets.
@@ -77,7 +78,7 @@ class MeterStats:
     cross_check_mismatches: int = 0
     unattributed_wh: float = 0.0
 
-    def merge(self, other: "MeterStats") -> None:
+    def merge(self, other: MeterStats) -> None:
         for name in self.__slots__:
             setattr(self, name, getattr(self, name) + getattr(other, name))
 

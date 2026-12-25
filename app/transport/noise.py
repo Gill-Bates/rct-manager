@@ -2,6 +2,7 @@
 #
 # app/transport/noise.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """When discarded frame starts are worth a WARNING (Requirement 1.12 logging policy)."""

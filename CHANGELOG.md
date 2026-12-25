@@ -1,3 +1,25 @@
+## [1.3.0] - 2026-12-25
+
+- `New` Record metrics in the built-in Internal TSDB, now the default storage choice, with configurable retention starting at seven days. Recording remains off until enabled; InfluxDB 2 and QuestDB are still available.
+- `New` Inspect local history or queued and quarantined export batches on **TSDB → Caching**, and follow activity on **Log**. External delivery queues survive outages, pauses and application restarts.
+- `New` Check release status in the startup banner and on **About**, including pre-release and newer-than-published versions.
+- `Changed` **Breaking:** Direct installations now require Python 3.14; the published Docker image includes it.
+- `Changed` Save changes on **Settings** with **Apply changes** instead of autosave. GUI session lifetime offers one to seven days or Unlimited; server log verbosity is configured only through `LOG_LEVEL` in the environment or `settings.env`.
+- `Changed` QuestDB uses new rollup names and the `_rct_export_retention` ownership table. Older views and `_rct_export_state` are not adopted or deleted; review them before removing them, and expect fresh rollups to populate from retained raw data.
+- `Changed` Failed inverter reads now distinguish unanswered requests, read deadlines and connection loss in the logs.
+- `Fix` An unchanged initial administrator password is regenerated on restart, allowing recovery when the previous password was missed.
+- `Fix` QuestDB downsampling handles metric schemas too wide for one request. Stored QuestDB credentials can also be explicitly cleared from the GUI.
+- `Fix` Forecast refresh survives prolonged provider outages; spot-price previews keep today's current price after tomorrow's prices arrive. Hidden forecast tabs stop polling, and battery-history widgets include all configured inverters.
+- `Fix` Hardware verification accepts the required SoC unit from the Expert form, enforces probe deadlines and serializes competing verification actions. Changing inverter identities clears outdated verification evidence.
+- `Fix` Live settings changes no longer publish an unfinished inverter connection graph, start duplicate recovery loops or lose newer edits during Apply. Dashboard deletion reports failures, and outdated inverter lists cannot overwrite another tab's changes.
+- `Fix` Valid dashboard layouts may omit default visibility fields; restored widgets stay within layout bounds. Startup, shutdown and failed HTTP or SQLite initialization reliably release resources without hiding the original error.
+- `Security` Personal access tokens cannot bypass metrics-endpoint restrictions using coerced boolean values. Sensitive settings still require an administrator session.
+- `Security` Same-origin admin requests and listener reconnects work behind trusted TLS proxies without trusting unlisted forwarded headers. The example Compose stack trusts only local proxies by default.
+- `Security` Disabled API documentation also protects its static assets, and oversized streamed request bodies are rejected cleanly without masking genuine disconnects.
+
+<details markdown="1">
+<summary>Previous versions...</summary>
+
 ## [1.2.2] - 2026-11-09
 
 - `New` Optional dashboard widgets now show battery capacity, remaining energy, cycles, calibration and commissioning dates, and degradation history per inverter; unavailable calibration data remains clearly empty.
@@ -25,9 +47,6 @@
 - `Security` Admin cookie sessions now have a configurable 0–7 day server-side lifetime (1 day by default); logout and password changes invalidate sessions.
 - `Security` Admin GUI polling has a separate per-session request budget from API tokens, pauses in hidden tabs, and backs off according to `Retry-After` after a 429 response.
 - `Security` Optional strict SQLite path checks reject unsafe database paths when enabled; update checks block cross-origin redirects and oversized responses, and API request bodies are size-limited.
-
-<details markdown="1">
-<summary>Previous versions...</summary>
 
 ## [1.2.1] - 2026-10-16
 

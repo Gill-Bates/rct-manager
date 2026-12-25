@@ -2,6 +2,7 @@
 #
 # tests/test_admin_battery_modules.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery module counting and per-tower metric mapping for the dashboard device cards.
@@ -25,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
 
 from app.admin.api import (
     SECOND_TOWER_METRIC_NAMES,
@@ -559,18 +561,17 @@ def test_a_slot_not_yet_confirmed_unanswered_still_counts_as_unknown() -> None:
 # These tests use the PRODUCTION registry, which carries the module_sn slots the
 # tests/fixtures/objects.json fixture does not.
 
-_PROD_REGISTRY = (
-    Path(__file__).resolve().parent.parent / "app" / "catalog" / "objects.json"
-)
+_PROD_REGISTRY = shipped_registry_path()
 
 
 def test_module_serials_are_not_in_the_periodic_read_set() -> None:
     """The whole point of FIX 1: the battery_*module_sn_* slots must no longer be registered for
     periodic reads, where an unpopulated slot's missing response drops the connection. The periodic
     default set drops from ~60 to ~46 per device."""
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _MODULE_INVENTORY_NAMES, _effective_periodic_names
-    from app.catalog.registry import RegistryCatalog
-    from app.config import Settings
+    from app.core.config import Settings
 
     settings = Settings(object_registry_path=_PROD_REGISTRY)
     catalog = RegistryCatalog.from_file(_PROD_REGISTRY)
@@ -600,9 +601,10 @@ async def test_inventory_read_feeds_devices_module_count_without_the_periodic_se
     settled."""
     from datetime import timedelta
 
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _MODULE_INVENTORY_NAMES
-    from app.catalog.registry import RegistryCatalog
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import DeviceBinding, RctGateway
     from app.scheduling.retry import RetryConfig
@@ -690,9 +692,10 @@ async def test_settled_inventory_slots_are_not_re_read_across_later_loop_ticks()
     one probe (its first serial slot only)."""
     from datetime import timedelta
 
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _MODULE_INVENTORY_NAMES
-    from app.catalog.registry import RegistryCatalog
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import DeviceBinding, RctGateway
     from app.scheduling.retry import RetryConfig
@@ -785,9 +788,10 @@ async def test_single_tower_with_a_silent_placeholder_yields_capacity_after_the_
     must not stay unavailable because those slots remain unread."""
     from datetime import timedelta
 
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _MODULE_INVENTORY_NAMES
-    from app.catalog.registry import RegistryCatalog
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import DeviceBinding, RctGateway
     from app.scheduling.retry import RetryConfig
@@ -877,9 +881,10 @@ async def test_second_tower_metrics_join_the_periodic_set_only_after_confirmatio
 ):
     from datetime import timedelta
 
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _activate_second_tower
-    from app.catalog.registry import RegistryCatalog
-    from app.config import DeviceKey, EndpointKey
+    from app.core.config import DeviceKey, EndpointKey
     from app.scheduling.periodic import PeriodicManager
     from app.scheduling.serializer import AccessSerializer
     from app.transport.endpoint import EndpointConfig, TransportEndpoint
@@ -973,9 +978,10 @@ async def test_a_placeholder_tower_with_no_serial_never_adds_or_reads_the_second
     # placeholder registers, and therefore no reconnect that an unanswered optional read would cause.
     from datetime import timedelta
 
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.api.app_factory import _activate_second_tower
-    from app.catalog.registry import RegistryCatalog
-    from app.config import DeviceKey, EndpointKey
+    from app.core.config import DeviceKey, EndpointKey
     from app.scheduling.periodic import PeriodicManager
     from app.scheduling.serializer import AccessSerializer
     from app.transport.endpoint import EndpointConfig, TransportEndpoint
@@ -1220,7 +1226,8 @@ def test_calibration_sample_needs_the_inverter_serial_and_never_falls_back_to_de
 
 
 def test_bms_ah_cache_remains_fresh_between_daily_background_reads() -> None:
-    from app.catalog.registry import RegistryCatalog
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import RctGateway
     from app.security.allowlist import Allowlist
@@ -1282,7 +1289,7 @@ async def test_background_capacity_refresh_reads_both_metrics_and_isolates_failu
     failure: str | None,
 ) -> None:
     from app.api.app_factory import _inventory_loop
-    from app.errors import DeviceApiError
+    from app.core.errors import DeviceApiError
     from app.gateway.base import DeviceState
 
     class StopCycle(Exception):
@@ -1383,7 +1390,8 @@ def test_single_tower_module_range_provides_rated_capacity(modules: int) -> None
 
 
 def test_replace_devices_drops_the_trusted_battery_topology() -> None:
-    from app.catalog.registry import RegistryCatalog
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
     from app.gateway.cache import MemoryCache
     from app.gateway.rct import RctGateway
     from app.security.allowlist import Allowlist

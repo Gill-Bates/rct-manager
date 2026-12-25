@@ -2,6 +2,7 @@
 #
 # tests/test_energy_verification_restore.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Safety properties of the guided hardware-verification assistant.
@@ -30,9 +31,9 @@ from fastapi import HTTPException
 
 from app.admin import energy_verification as ev
 from app.admin.energy_api import _is_connected
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import CapabilityName
 from app.dispatch.models import DispatchState
-from app.errors import DeviceApiError
 from app.gateway.base import DeviceState
 
 DEVICE = "main"
@@ -56,6 +57,9 @@ class _Clock:
 
     def jump_wall(self, seconds: float) -> None:
         self._wall = datetime.fromtimestamp(self._wall.timestamp() + seconds, tz=UTC)
+
+    async def sleep(self, seconds: float) -> None:
+        self.advance_monotonic(seconds)
 
 
 # --- P2-1: one shared "connected for hardware actions" predicate -------------------------------
@@ -101,6 +105,204 @@ def test_preflight_refuses_degraded_but_allows_ok() -> None:
 
         ok = await ev._preflight(_preflight_request(DeviceState.OK), DEVICE)
         assert "The inverter is not connected." not in ok
+
+    asyncio.run(scenario())
+
+
+def test_hold_timeout_includes_read_latency_and_restores(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock()
+    events = []
+    held = False
+    probe_reads = []
+
+    class Gateway:
+        async def read_system(self, _device, name):
+            if held:
+                probe_reads.append(name)
+                clock.advance_monotonic(4)
+            return SimpleNamespace(value=500.0 if name == "battery_power" else 0.0)
+
+    class Dispatch:
+        def capabilities(self, _device):
+            return [_WriteRecord()]
+
+        async def submit_verification_probe(self, _device, command):
+            nonlocal held
+            assert command.max_power_w == 0.0 and command.target_soc_percent is None
+            events.append("submit")
+            held = True
+
+        async def cancel(self, _device):
+            nonlocal held
+            held = False
+            events.append("restore")
+
+    dispatch = Dispatch()
+    request = _hold_request(clock, dispatch)
+    request.app.state.runtime.gateway = Gateway()
+    monkeypatch.setattr(ev, "_RESTORE_REGISTERS", ())
+    monkeypatch.setattr(ev, "PROBE_TIMEOUT_S", 10.0)
+
+    async def scenario():
+        with pytest.raises(ev._Blocked, match="within the time limit"):
+            await ev._run_hold_test(request, DEVICE, prove_grid=False)
+        assert events == ["submit", "restore"]
+        assert len(probe_reads) == 3
+        assert clock.monotonic() == 1012.0
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("command_validity", [60.0, 9.0])
+def test_hold_observation_starts_after_submit_but_never_outlives_command(
+    monkeypatch: pytest.MonkeyPatch, command_validity: float
+) -> None:
+    clock = _Clock()
+    held = False
+    events = []
+
+    class Gateway:
+        async def read_system(self, _device, name):
+            if not held:
+                return SimpleNamespace(value=500.0)
+            clock.advance_monotonic(0.5)
+            values = {"power_mng_soc_strategy": 2, "power_mng_use_grid_power_enable": False}
+            return SimpleNamespace(value=values.get(name, 0.0))
+
+    class Dispatch:
+        def capabilities(self, _device):
+            return [_WriteRecord()]
+
+        async def submit_verification_probe(self, _device, _command):
+            nonlocal held
+            clock.advance_monotonic(8)
+            held = True
+
+        async def cancel(self, _device):
+            nonlocal held
+            held = False
+            events.append("restored")
+
+    request = _hold_request(clock, Dispatch())
+    request.app.state.runtime.gateway = Gateway()
+    monkeypatch.setattr(ev, "_RESTORE_REGISTERS", ())
+    monkeypatch.setattr(ev, "PROBE_TIMEOUT_S", 10.0)
+    monkeypatch.setattr(ev, "PROBE_VALID_S", command_validity)
+
+    async def scenario():
+        if command_validity == 60.0:
+            code, evidence, _grid = await ev._run_hold_test(request, DEVICE, prove_grid=False)
+            assert code == 2 and "restored" in evidence
+        else:
+            with pytest.raises(ev._Blocked, match="within the time limit"):
+                await ev._run_hold_test(request, DEVICE, prove_grid=False)
+        assert events == ["restored"]
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_hold_awaits_handback_before_releasing_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    events = []
+
+    async def hold(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        events.append("restored")
+        return 2, "restored", None
+
+    monkeypatch.setattr(ev, "_hold_and_restore", hold)
+
+    async def scenario():
+        task = asyncio.create_task(ev._run_hold_test(None, DEVICE, prove_grid=False))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            task.cancel()
+            await asyncio.sleep(0)  # Deliver cancellation while the hardware owner is suspended.
+            assert not task.done()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 1)
+            assert events == ["restored"]
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("disabled", ["energy", "dispatch", "shutdown"])
+def test_automatic_attempt_reports_unavailable_without_device_io(disabled: str) -> None:
+    request = _hold_request(_Clock(), SimpleNamespace())
+    runtime = request.app.state.runtime
+    runtime.energy = object()
+    runtime.shutting_down = lambda: disabled == "shutdown"
+    if disabled != "shutdown":
+        setattr(runtime, disabled, None)
+
+    async def scenario():
+        result = await ev._automatic_attempt(request, DEVICE)
+        assert result.state == "blocked"
+        assert not ev.verification_write_lock(request, DEVICE).locked()
+
+    asyncio.run(scenario())
+
+
+def test_automatic_attempt_rechecks_shutdown_before_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _hold_request(_Clock(), SimpleNamespace())
+    runtime = request.app.state.runtime
+    runtime.energy = object()
+    runtime.settings = SimpleNamespace(enable_write_support=True)
+    stopping = False
+    runtime.shutting_down = lambda: stopping
+
+    async def preflight(*args):
+        return []
+
+    async def text(*args):
+        return "MODEL"
+
+    async def number(*args):
+        return 0.5
+
+    async def balance(*args):
+        nonlocal stopping
+        stopping = True
+        return ev.BalanceProof(True, True), ev.BalanceSample(500, 500, 0, 1000)
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("A shutdown must not start a hardware hold")
+
+    monkeypatch.setattr(ev, "_preflight", preflight)
+    monkeypatch.setattr(ev, "_text", text)
+    monkeypatch.setattr(ev, "_number", number)
+    monkeypatch.setattr(ev, "_balance_proof", balance)
+    monkeypatch.setattr(ev, "_run_hold_test", forbidden)
+
+    async def scenario():
+        result = await ev._automatic_attempt(request, DEVICE)
+        assert result.state == "blocked"
+
+    asyncio.run(scenario())
+
+
+def test_automatic_pause_read_uses_tracked_store_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = SimpleNamespace(get=lambda _key: True)
+    app = SimpleNamespace(state=SimpleNamespace(admin_store=store))
+    calls = []
+
+    async def tracked(func, key):
+        calls.append((func, key))
+        return func(key)
+
+    monkeypatch.setattr(ev, "store_thread", tracked)
+
+    async def scenario():
+        assert await ev._automatic_paused(app, DEVICE) is True
+        assert calls == [(store.get, ev.AUTO_PAUSE_KEY_PREFIX + DEVICE)]
 
     asyncio.run(scenario())
 

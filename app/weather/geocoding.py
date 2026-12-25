@@ -2,6 +2,7 @@
 #
 # app/weather/geocoding.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Provider-neutral location/geocoding contract for the Weather tab's location search.
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from app.clock import is_valid_iana_zone
+from app.core.clock import is_valid_iana_zone
 from app.weather.base import WeatherResponseError
 from app.weather.http_json import (
     MAX_RESPONSE_BYTES,

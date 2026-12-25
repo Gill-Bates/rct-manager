@@ -2,6 +2,7 @@
 #
 # tests/test_export_config.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Push export configuration: disabled by default, per-backend rules, credential guard."""
@@ -9,7 +10,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import DbType, QuestDbDownsampling, Settings, format_validation_error
+from app.core.config import DbType, QuestDbDownsampling, Settings, format_validation_error
 
 BASE = {"devices": "wr1=10.0.0.5:8899"}
 V2 = {
@@ -36,7 +37,7 @@ def _error(**kwargs: object) -> str:
 
 def test_disabled_by_default() -> None:
     s = _make()
-    assert s.db_type is None and s.export_endpoint() is None
+    assert s.db_type is DbType.INTERNAL and s.export_endpoint() is None
     assert s.metrics_export_interval_seconds == 30
     assert s.questdb_downsampling is QuestDbDownsampling.OFF
     # Factory default is False: a fresh install starts with metrics export off and the operator
@@ -47,7 +48,7 @@ def test_disabled_by_default() -> None:
 def test_env_names_and_blank_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DB_TYPE", "")
     monkeypatch.setenv("QUESTDB_DOWNSAMPLING", "")
-    assert _make().db_type is None
+    assert _make().db_type is DbType.INTERNAL
     monkeypatch.setenv("DB_TYPE", "QuestDB")
     monkeypatch.setenv("QUESTDB_HOSTNAME", "q.local")
     monkeypatch.setenv("QUESTDB_DOWNSAMPLING", "Medium")

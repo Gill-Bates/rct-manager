@@ -2,6 +2,7 @@
 #
 # app/gateway/cache.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Value store port and in-memory cache (Requirement 15)."""
@@ -12,7 +13,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Protocol
 
-from app.protocol.values import ScalarValue
+from gillbates_rct_protocol.values import ScalarValue
 
 type CacheKey = tuple[str, str]  # (device id, metric name)
 type Origin = Literal["transaction", "periodic"]

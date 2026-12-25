@@ -2,6 +2,7 @@
 #
 # app/optimizer/runtime_sources.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Local, read-only inputs for the runtime charging-plan service."""
@@ -16,12 +17,12 @@ from app.admin.forecast_refresh import (
 )
 from app.admin.store import AdminStore
 from app.api.runtime import Runtime
+from app.core.errors import DeviceApiError
 from app.dispatch.models import DeviceLimits
 from app.dispatch.store import DispatchStore
 from app.energy.activity import EnergyActivity
 from app.energy.models import EnergyMode
 from app.energy.soc_window import effective_target_window
-from app.errors import DeviceApiError
 from app.gateway.base import DeviceState
 from app.optimizer.adapters import (
     ConsumptionResolution,

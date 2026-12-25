@@ -28,11 +28,11 @@ When the inverter signals its bootloader, sending stops and requests for its dev
 
 ## Runtime and restart behaviour
 
-- Most settings autosave in the GUI and take effect without a restart. A changed listen address or
-  port is switched in the background; the inverter list and the TSDB export fields need **Apply
-  changes**, which rebuilds the connections without a restart.
+- The **Settings** page, writable-parameter selection and TSDB fields use **Apply changes**.
+  Confirmed inverter add/edit/remove actions save immediately. Saved settings take effect without a manual restart. A changed listen address
+  or port is switched in the background; device and export changes rebuild the affected connections.
 - Until the initial admin password is changed, the service is idle: periodic reads, heartbeat
-  polling, metric collection and the push export stay stopped, and start without a restart after the
+  polling, metric collection and local recording/external export stay stopped, and start without a restart after the
   change.
 - A service restart hands every running Energy Manager command back to the inverter.
 - Write access can be switched off live; it sets every device to mode Off and hands the inverters
@@ -45,18 +45,25 @@ When the inverter signals its bootloader, sending stops and requests for its dev
 
 ## Logs and health
 
-- Logs are text on stdout; Compose rotates them (50 MB, 5 files).
+- Logs use text on stdout by default; `LOG_FORMAT=json` selects structured output. Timestamps use
+  UTC. Compose rotates logs (50 MB, 5 files).
 - Access log level: GUI pages, assets, session polls and successful `/metrics` requests are `DEBUG`;
   mutating admin actions (login, password, settings, tokens), `/api/` and `/health` are `INFO`; any
   4xx is `WARNING`, any 5xx `ERROR`. Exception: the Energy page's device poll, whose expected 503
   while write support is off is `DEBUG`.
-- The generated admin password appears in clear text in a boxed block on first start only (see
+- The generated admin password appears in clear text in a boxed block at each start until you
+  change it (see
   [Authentication](configuration/authentication.md#administration-login)). Change it at first login.
 - `GET /health` is token-free and turns 503 once shutdown has begun; the container health check
   queries it on the container's own address. It is a process check and says nothing about the
   inverter; use `GET /api/v1/readiness` for that.
 
 ## Backup and restore
+
+Internal metrics history is stored in `metrics-internal.db` next to the admin database; external
+delivery queues are in `metrics-buffer/`. Preserve these files with the data volume across upgrades.
+They contain numeric observations or delivery payloads, not the encrypted GUI secrets. Back up live
+SQLite stores with SQLite-aware tooling, or stop the service before copying their files.
 
 State lives in `data/rct.db` (settings, credentials, tokens, consumption and price history) and, for
 battery dispatch, `data/rct-dispatch.db`. Settings and credentials are stored encrypted;
@@ -96,32 +103,26 @@ into `rct.db` on a clean shutdown.
 - If the server is unreachable, the dashboard keeps the last data (up to one hour old, dimmed, with a
   banner); a button-less "Connection lost" dialog probes the server and reloads the page once it
   answers.
-- The layout is stored in `data/rct.db`, separate from device settings, via `GET`/`PUT`/`DELETE
-  /admin/api/dashboard-layout` (admin API, not public contract). The server accepts only known widget
-  ids, at most 32 widgets and a 12-column grid.
+- The layout is stored in `data/rct.db`, separate from device settings.
 - The About page checks GitHub for a newer release: results are cached for 1 h, errors for 60 s, and a
   forced refresh runs at most once per 30 s.
-- `/admin/static/` answers 404 for any path with a dot-prefixed segment.
+- At startup the banner also asks GitHub once and prints a notice when a newer release exists; offline or failed
+  lookups are silent and the startup waits at most 5 s.
 
 ## Writes
 
 - Write support is enabled on the GUI **Inverters** page; the `read/write` role and the write
-  selection in `data/rct.db` still apply. A fresh database starts with an empty selection (the shipped
-  catalog only lists what may be enabled): tick each metric to allow, including action objects such as
+  selection in `data/rct.db` still apply. A fresh database starts with an empty selection (nothing
+  is writable until you tick it): tick each metric to allow, including action objects such as
   `com_service`.
 - "Documented in the catalog" is not "writable out of the box". The destructive `com_service` codes
-  `6 erase_parameters_flash` and `11 erase_datalog` are not shipped as writable; codes `0, 5, 9, 10,
-  12, 13, 14, 15, 16, 18` are. To allow an erase action, copy the shipped file, add the code to its
-  `allowed_values` and use it as the write allowlist (`write_allowlist_path` is not an environment
-  setting).
+  `6 erase_parameters_flash` and `11 erase_datalog` cannot be written; codes `0, 5, 9, 10,
+  12, 13, 14, 15, 16, 18` can once approved.
 - Numeric limits are wire type limits, not safe operating limits or a promise that the firmware
   accepts a write.
 - The **Inverters** page shows a short explanation under a writable parameter where the catalog entry
-  has a `help_text`. Most entries document only their vendor object path and intentionally have none
-  rather than a guessed one; an own registry file can add `help_text` to any entry (the field is
-  optional).
-- `wifi_password` is deliberately excluded: secrets are neither readable nor writable, and a registry
-  or allowlist that lists it aborts the start.
+  has one. Most parameters have none.
+- `wifi_password` is excluded: it can be neither read nor written.
 - Writing `pas_period` can change periodic polling.
 - Repeating an action requires resetting it to 0 first.
 - Battery dispatch has its own gates: [Battery Control](energy/battery-control.md#safety-gates).

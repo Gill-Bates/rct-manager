@@ -2,6 +2,7 @@
 #
 # app/admin/battery_diagnostics.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Read-only evidence recorder for the battery's monthly capacity calibration.
@@ -29,8 +30,9 @@ from datetime import UTC, date, timedelta
 from pathlib import Path
 
 from app.api.runtime import READY_STATES
-from app.clock import Clock
-from app.errors import DeviceApiError
+from app.core.clock import Clock
+from app.core.errors import DeviceApiError
+from app.gateway.battery_inventory import CALIBRATING_STATUS_BITS
 from app.gateway.cache import CacheFreshness
 
 log = logging.getLogger(__name__)
@@ -82,7 +84,6 @@ BMS_NAME = "battery_bms_sn"
 # A change between two fresh reads of these is written as an unverified candidate_change.
 CANDIDATE_NAMES = ("power_mng_bat_next_calib_date",)
 # Community-observed "Calibrating" bits of battery_status2 (see app.admin.api); not RCT-documented.
-CALIBRATING_STATUS_BITS = 0x008 | 0x400
 
 
 def _plain(value):

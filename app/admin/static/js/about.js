@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/about.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 (function () {
@@ -35,20 +36,6 @@
   const button = $('btn-check-updates');
   if (!button) return;
 
-  function versionParts(value) {
-    const match = String(value || '').match(/^v?(\d+(?:\.\d+)*)/i);
-    return match ? match[1].split('.').map(Number) : [0];
-  }
-
-  function currentIsNewer(current, latest) {
-    const a = versionParts(current);
-    const b = versionParts(latest);
-    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-    }
-    return false;
-  }
-
   function releaseUrl(value) {
     try {
       const url = new URL(value);
@@ -63,7 +50,8 @@
     const alert = document.createElement('div');
     alert.className = `alert alert-${kind} py-1 mb-0 small`;
     const symbol = document.createElement('span');
-    symbol.className = 'material-icons align-middle me-1';
+     symbol.className = 'material-icons align-middle me-1';
+     symbol.setAttribute('aria-hidden', 'true');
     symbol.textContent = icon;
     alert.append(symbol, document.createTextNode(message));
     badge.replaceChildren(alert);
@@ -77,19 +65,10 @@
     $('update-error').classList.add('d-none');
     $('update-release-link').removeAttribute('href');
 
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-      let response;
-      try {
-        response = await fetch(`/admin/api/check-updates${force ? '?force=true' : ''}`, {
-          credentials: 'same-origin', signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
-      if (!response.ok) throw new Error(`Update check failed (${response.status}).`);
-      const data = await response.json();
+     const controller = new AbortController();
+     const timeout = setTimeout(() => controller.abort(), 15000);
+     try {
+       const data = await window.RCTAdmin.api(`check-updates${force ? '?force=true' : ''}`, { signal: controller.signal });
       $('update-current-version').textContent = data.current_version || 'n/a';
       $('update-latest-version').textContent = data.latest_version || 'n/a';
 
@@ -105,23 +84,26 @@
         showStatus('warning', 'warning_amber', 'Unable to check for updates.');
         $('update-error').textContent = data.error;
         $('update-error').classList.remove('d-none');
-      } else if (currentIsNewer(data.current_version, data.latest_version)) {
-        showStatus('warning', 'warning_amber', 'You are currently using a pre-release.');
-      } else if (data.update_available) {
+       } else if (data.update_available) {
         showStatus('success', 'new_releases', `Update available! Version ${data.latest_version} is ready.`);
         const url = releaseUrl(data.release_url);
         if (url) {
           $('update-release-link').href = url;
           $('update-available-section').classList.remove('d-none');
         }
-      } else {
+       } else if (data.current_is_prerelease) {
+         showStatus('warning', 'warning_amber', 'You are currently using a pre-release.');
+       } else if (data.current_is_newer) {
+         showStatus('secondary', 'check_circle', 'Your version is newer than the latest release.');
+       } else {
         showStatus('secondary', 'check_circle', "You're running the latest version.");
       }
     } catch (error) {
       showStatus('warning', 'warning_amber', 'Unable to check for updates.');
       $('update-error').textContent = error.name === 'AbortError' ? 'Connection timeout' : error.message;
       $('update-error').classList.remove('d-none');
-    } finally {
+     } finally {
+       clearTimeout(timeout);
       $('update-check-loading').classList.add('d-none');
       $('update-check-result').classList.remove('d-none');
       button.disabled = false;

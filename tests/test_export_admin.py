@@ -2,6 +2,7 @@
 #
 # tests/test_export_admin.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Export settings through the admin API: validation, write-only secrets, persistence."""
@@ -17,7 +18,7 @@ from fastapi import HTTPException
 
 from app.admin.api import _changed_session_only, _restart_export, _run_on_loop, _TransitionBusy
 from app.api.app_factory import create_app
-from app.config import DbType, QuestDbDownsampling, Settings
+from app.core.config import DbType, QuestDbDownsampling, Settings
 
 
 async def test_export_settings_round_trip(tmp_path):
@@ -33,8 +34,17 @@ async def test_export_settings_round_trip(tmp_path):
         headers = {"X-CSRF-Token": changed.json()["csrf_token"]}
         await client.post("/admin/api/accept-disclaimer", headers=headers)
         shown = (await client.get("/admin/api/settings")).json()["settings"]
-        assert shown["db_type"] is None and shown["questdb_downsampling"] == "off"
+        assert shown["db_type"] == "internal" and shown["internal_retention_days"] == 7 and shown["questdb_downsampling"] == "off"
         assert "questdb_password" not in shown and shown["questdb_password_configured"] is False
+
+        internal = await client.put("/admin/api/settings", headers=headers,
+                                    json={"db_type": "internal", "internal_retention_days": 14})
+        assert internal.status_code == 200
+        assert internal.json()["settings"]["internal_retention_days"] == 14
+        assert "internal_retention_days" in internal.json()["live"]
+        invalid_retention = await client.put("/admin/api/settings", headers=headers,
+                                             json={"internal_retention_days": 0})
+        assert invalid_retention.status_code == 400
 
         incomplete = await client.put("/admin/api/settings", headers=headers, json={"db_type": "influxdb_v2"})
         assert incomplete.status_code == 400
@@ -138,10 +148,10 @@ async def test_metrics_export_enabled_toggle_is_orthogonal_to_db_type(tmp_path):
         assert after_pause["db_type"] == "questdb" and after_pause["questdb_hostname"] == "localhost"
 
 
-async def test_dashboard_tsdb_tile_distinguishes_paused_from_unconfigured_and_failing(tmp_path):
+async def test_dashboard_tsdb_tile_reports_internal_default_and_paused_external_target(tmp_path):
     """`_tsdb_view` (surfaced via GET /admin/api/devices as `tsdb`) must let the dashboard tell
-    a deliberately paused export apart from an unconfigured one and from a genuinely stale one:
-    `healthy` stays `None` (neutral) when `db_type` is unset, and `export_enabled` is `False`
+    a deliberately paused recorder apart from a genuinely stale one:
+    Internal is configured by default and `export_enabled` is `False`
     while `healthy` is `False` only when the export loop is actually not pushing because the
     user paused it, not because of a real failure."""
     settings = Settings(_env_file=None, hmac_secret="s" * 48, admin_db_path=tmp_path / "rct.db")
@@ -156,8 +166,10 @@ async def test_dashboard_tsdb_tile_distinguishes_paused_from_unconfigured_and_fa
         headers = {"X-CSRF-Token": changed.json()["csrf_token"]}
         await client.post("/admin/api/accept-disclaimer", headers=headers)
 
-        not_configured = (await client.get("/admin/api/devices")).json()["tsdb"]
-        assert not_configured["configured"] is False and not_configured["healthy"] is None
+        internal = (await client.get("/admin/api/devices")).json()["tsdb"]
+        assert internal["configured"] is True and internal["db_type"] == "internal"
+        assert internal["export_enabled"] is False and internal["healthy"] is False
+        assert internal["internal"]["available"] is None
 
         body = {"db_type": "questdb", "questdb_hostname": "localhost", "questdb_downsampling": "off"}
         assert (await client.put("/admin/api/settings", headers=headers, json=body)).status_code == 200

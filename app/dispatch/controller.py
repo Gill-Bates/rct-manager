@@ -2,6 +2,7 @@
 #
 # app/dispatch/controller.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Battery dispatch state machine and recovery loop (REQ-100..REQ-125)."""
@@ -16,7 +17,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import TypeVar
 
-from app.clock import Clock
+from app.core.clock import Clock
+from app.core.errors import DeviceApiError
 from app.dispatch.base import BatteryDispatchGateway
 from app.dispatch.capabilities import (
     CapabilityName,
@@ -46,7 +48,6 @@ from app.dispatch.models import (
 from app.dispatch.soc_policy import SocTargetPolicy, SocTargetPolicyRegistry
 from app.dispatch.store import DispatchStore
 from app.dispatch.strategy import calculate_setpoint, effective_charge_limit_w, target_reached
-from app.errors import DeviceApiError
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ class DispatchController:
         if the awaiting caller is cancelled the task is still awaited to completion before the
         ``CancelledError`` propagates, so the record never stays in APPLYING/RESTORING with the
         hardware left partially externally controlled. The ``except Exception`` restore paths do not
-        catch ``CancelledError`` under Python 3.13, which is why the shield is needed here and not
+        catch ``CancelledError`` (a ``BaseException``), which is why the shield is needed here and not
         only in ``run()``. The caller holds the per-device lock across this call; the task does not
         re-acquire it.
         """

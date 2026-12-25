@@ -1,6 +1,7 @@
 //
 // tests/js/admin-rate-limit.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // HTTP 429 handling of the shared admin fetch helper: Retry-After parsing, the error contract,
@@ -116,4 +117,44 @@ test('repeated 429s back off exponentially and are capped; jitter stays bounded'
 test('pollDelay keeps the normal period outside a cooldown', () => {
   const h = harness([]);
   assert.equal(h.pollDelay(3_000), 3_000);
+});
+
+test('SSE CLOSED can reopen on subscription and pageshow, without an automatic authentication retry loop', () => {
+  const sources = [];
+  const listeners = new Map();
+  class Source {
+    static CLOSED = 2;
+    readyState = 0;
+    listeners = new Map();
+    constructor() { sources.push(this); }
+    addEventListener(type, handler) { this.listeners.set(type, handler); }
+    close() { this.readyState = Source.CLOSED; }
+  }
+  const context = {
+    document: { body: { dataset: {} }, addEventListener() {}, visibilityState: 'visible' },
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    EventSource: Source,
+  };
+  context.window = context;
+  vm.runInNewContext(`${SOURCE}\nglobalThis.__events = events;`, context);
+  let calls = 0;
+  const off = context.__events.on('tsdb.log', () => calls++);
+  sources[0].readyState = Source.CLOSED;
+  sources[0].listeners.get('error')();
+  assert.equal(sources.length, 1, 'a terminal error must not loop on a possible 401');
+  const off2 = context.__events.on('tsdb.log', () => calls++);
+  assert.equal(sources.length, 2);
+  sources[1].listeners.get('tsdb.log')({ data: '{}' });
+  assert.equal(calls, 2, 'each handler runs once after rebinding');
+  sources[1].readyState = 0;
+  sources[1].listeners.get('error')();
+  assert.equal(sources.length, 2, 'CONNECTING is left to native reconnection');
+  listeners.get('pagehide')();
+  assert.equal(sources[1].readyState, Source.CLOSED);
+  listeners.get('pageshow')();
+  assert.equal(sources.length, 3);
+  off(); off2();
+  assert.equal(sources[2].readyState, Source.CLOSED);
+  listeners.get('pageshow')();
+  assert.equal(sources.length, 3, 'no subscriber means no source');
 });

@@ -2,11 +2,13 @@
 #
 # tests/test_energy_plan_handoff.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Tests for the default-OFF plan dispatch handoff: mapping, dedup, locked execution, restart."""
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -98,6 +100,36 @@ async def test_disabled_handoff_issues_no_command_even_with_an_active_slot() -> 
     )
 
     assert issued is False
+    assert manager.calls == []
+
+
+@pytest.mark.parametrize("action", [None, EnergyAction.IDLE, EnergyAction.CHARGE])
+async def test_disabled_handoff_log_explains_the_plan_without_internal_placeholders(action, caplog):
+    manager = _StubManager()
+    handoff = PlanDispatchHandoff(manager=manager, enable_automatic_dispatch=False)
+    slot = (
+        None
+        if action is None
+        else _slot(
+            action,
+            target=90.0 if action is EnergyAction.CHARGE else None,
+            power=3000.0 if action is EnergyAction.CHARGE else None,
+        )
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.energy.plan_handoff"):
+        assert await handoff.offer(DEVICE, slot) is False
+
+    message = caplog.records[-1].getMessage()
+    assert "inverter main" in message
+    assert "execution is disabled" in message.lower()
+    assert "no command sent" in message.lower()
+    assert "None" not in message and "none..none" not in message
+    if action is EnergyAction.CHARGE:
+        assert "grid charging to 90% SoC at up to 3000 W" in message
+        assert f"from {slot.start.isoformat()} to {slot.end.isoformat()}" in message
+    else:
+        assert "no grid charging is scheduled for the current time" in message
     assert manager.calls == []
 
 

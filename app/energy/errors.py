@@ -2,6 +2,7 @@
 #
 # app/energy/errors.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The Energy Manager's own refusals.
@@ -11,7 +12,7 @@
 responses itself.
 """
 
-from app.errors import DeviceApiError
+from app.core.errors import DeviceApiError
 
 
 class EnergyRejected(DeviceApiError):

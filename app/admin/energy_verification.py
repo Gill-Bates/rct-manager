@@ -2,6 +2,7 @@
 #
 # app/admin/energy_verification.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Guided hardware verification for the Basic Energy page.
@@ -32,6 +33,8 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.values import DEFAULT_WIDTHS
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.admin.dispatch_api import (
@@ -42,6 +45,7 @@ from app.admin.dispatch_api import (
     _require_admin_write,
 )
 from app.admin.energy_api import (
+    _VERIFIED_CAPABILITIES,
     AdminEnergyDeviceStatus,
     HardwareVerificationBody,
     _admin_status,
@@ -50,13 +54,12 @@ from app.admin.energy_api import (
     verification_records,
     verification_write_lock,
 )
-from app.catalog.registry import RegistryCatalog
+from app.admin.store_threads import store_thread
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import CapabilityName
 from app.dispatch.controller import CapabilityConflict
 from app.dispatch.models import DispatchCommand, DispatchMode, DispatchState
-from app.errors import DeviceApiError
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.protocol.values import DEFAULT_WIDTHS
 
 router = APIRouter(
     prefix="/admin/api/energy/devices/{device_id}/verification-assistant",
@@ -198,7 +201,7 @@ class _Session:
     started: (
         datetime  # UTC wall-clock, for the operator-facing ``expires_at`` display only
     )
-    deadline: float  # monotonic axis (clock.py contract): the running 15-minute TTL is decided here
+    deadline: float  # monotonic axis (app.core.clock contract): the running 15-minute TTL is decided here
     model: str
     firmware: str
     soc_target_unit: Literal["ratio", "percent"] | None
@@ -264,16 +267,8 @@ def automatic_status(app: FastAPI, device_id: str) -> AutomaticVerificationStatu
         record.name
         for record in dispatch.capabilities(device_id)
         if record.is_verified
-        and record.name in (
-            CapabilityName.WRITE_PATH,
-            CapabilityName.BATTERY_POWER_SIGN,
-            CapabilityName.GRID_POWER_SIGN,
-        )
-    } == {
-        CapabilityName.WRITE_PATH,
-        CapabilityName.BATTERY_POWER_SIGN,
-        CapabilityName.GRID_POWER_SIGN,
-    }:
+        and record.name in _VERIFIED_CAPABILITIES
+    } == set(_VERIFIED_CAPABILITIES):
         return AutomaticVerificationStatus("verified")
     return getattr(app.state, "energy_verification_status", {}).get(
         device_id, AutomaticVerificationStatus("pending")
@@ -284,7 +279,7 @@ async def _automatic_paused(app: FastAPI, device_id: str) -> bool:
     store = getattr(app.state, "admin_store", None)
     return bool(
         store is not None
-        and await asyncio.to_thread(store.get, AUTO_PAUSE_KEY_PREFIX + device_id)
+        and await store_thread(store.get, AUTO_PAUSE_KEY_PREFIX + device_id)
     )
 
 
@@ -314,7 +309,7 @@ def _sessions(request: Request) -> dict[str, _Session]:
 
 def _live_session(request: Request, device_id: str) -> _Session:
     session = _sessions(request).get(device_id)
-    # The running TTL is a deadline, so it uses the monotonic axis (clock.py): a backward NTP/system
+    # The running TTL is a deadline, so it uses the monotonic axis (app.core.clock): a backward NTP/system
     # time correction must not extend the window, nor a forward jump expire it early.
     if (
         session is None
@@ -485,6 +480,14 @@ async def start(
     admin: Annotated[dict | None, Depends(_require_admin_write)],
 ) -> AssistantState:
     """Read-only: identify the inverter and check the preconditions. Writes nothing."""
+    lock = verification_write_lock(request, device_id)
+    if lock.locked():
+        raise HTTPException(409, "A verification operation is running.")
+    async with lock:
+        return await _start(request, device_id, admin)
+
+
+async def _start(request: Request, device_id: str, admin: dict | None) -> AssistantState:
     del admin
     _device_or_404(request, device_id)
 
@@ -550,7 +553,7 @@ async def _balance_proof(
     samples: list[BalanceSample] = []
     for index in range(BALANCE_SAMPLES):
         if index:
-            await asyncio.sleep(BALANCE_GAP_S)
+            await request.app.state.runtime.clock.sleep(BALANCE_GAP_S)
         live = await _readings(request, device_id)
         figures = (
             live.battery_power_w,
@@ -711,6 +714,21 @@ async def _run_hold_test(
     request: Request, device_id: str, *, prove_grid: bool
 ) -> tuple[int, str, tuple[bool, float] | None]:
     """Run the bounded hold and, when needed, measure grid direction before restoring."""
+    task = asyncio.create_task(_hold_and_restore(request, device_id, prove_grid=prove_grid))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Keep the verification mutex until the hardware owner has completed its hand-back.
+        try:
+            await task
+        except Exception:
+            log.exception("Cancelled verification failed to complete its hand-back: device=%s", device_id)
+        raise
+
+
+async def _hold_and_restore(
+    request: Request, device_id: str, *, prove_grid: bool
+) -> tuple[int, str, tuple[bool, float] | None]:
     runtime = request.app.state.runtime
     dispatch = _dispatch_or_503(request)
     baseline = await _number(request, device_id, "battery_power")
@@ -746,6 +764,20 @@ async def _run_hold_test(
     last = baseline
     grid_result: tuple[bool, float] | None = None
     reason = "The battery did not follow the 0 W hold within the time limit."
+    deadline = runtime.clock.monotonic() + PROBE_VALID_S
+
+    async def probe_read(name: str):
+        remaining = deadline - runtime.clock.monotonic()
+        if remaining <= 0:
+            raise _Blocked(reason)
+        try:
+            reading = await asyncio.wait_for(_read(request, device_id, name), timeout=remaining)
+        except TimeoutError as exc:
+            raise _Blocked(reason) from exc
+        if runtime.clock.monotonic() >= deadline:
+            raise _Blocked(reason)
+        return reading.value
+
     try:
         now = runtime.clock.now()
         command = DispatchCommand(
@@ -780,16 +812,15 @@ async def _run_hold_test(
                 "check that automatic operation is active."
             ) from exc
         started = True
-        waited = 0.0
-        while waited <= PROBE_TIMEOUT_S:
-            strategy = (await _read(request, device_id, "power_mng_soc_strategy")).value
-            setpoint = (
-                await _read(request, device_id, "power_mng_battery_power_extern")
-            ).value
-            grid_charge = (
-                await _read(request, device_id, "power_mng_use_grid_power_enable")
-            ).value
-            last = await _number(request, device_id, "battery_power")
+        # Observe the applied hold, not its submission; never outlive the command's validity.
+        deadline = min(deadline, runtime.clock.monotonic() + PROBE_TIMEOUT_S)
+        while runtime.clock.monotonic() < deadline:
+            strategy = await probe_read("power_mng_soc_strategy")
+            setpoint = await probe_read("power_mng_battery_power_extern")
+            grid_charge = await probe_read("power_mng_use_grid_power_enable")
+            last = await probe_read("battery_power")
+            if isinstance(last, bool) or not isinstance(last, int | float) or not math.isfinite(last):
+                raise _Blocked("The inverter returned an unexpected value.")
             registers_ok = (
                 strategy == code
                 and isinstance(setpoint, int | float)
@@ -800,12 +831,19 @@ async def _run_hold_test(
             settled = settled + 1 if registers_ok and abs(last) <= SETTLED_W else 0
             if settled >= 2:
                 break
-            await asyncio.sleep(PROBE_POLL_S)
-            waited += PROBE_POLL_S
+            await runtime.clock.sleep(min(PROBE_POLL_S, max(0.0, deadline - runtime.clock.monotonic())))
         else:
             raise _Blocked(reason)
         if prove_grid:
-            proof, sample = await _balance_proof(request, device_id)
+            remaining = deadline - runtime.clock.monotonic()
+            if remaining <= 0:
+                raise _Blocked(reason)
+            try:
+                proof, sample = await asyncio.wait_for(_balance_proof(request, device_id), timeout=remaining)
+            except TimeoutError as exc:
+                raise _Blocked(reason) from exc
+            if runtime.clock.monotonic() >= deadline:
+                raise _Blocked(reason)
             if sample is not None and proof.grid_import_positive is not None:
                 grid_result = proof.grid_import_positive, sample.grid_w
     except DeviceApiError as exc:
@@ -869,7 +907,10 @@ async def control_test(
         raise HTTPException(409, "Confirm the battery direction first.")
     if session.busy.locked():
         raise HTTPException(409, "The control test is already running.")
-    async with session.busy:
+    lock = verification_write_lock(request, device_id)
+    if lock.locked():
+        raise HTTPException(409, "A verification operation is running.")
+    async with lock, session.busy:
         blockers = await _preflight(request, device_id)
         if blockers:
             session.messages["control_test"] = blockers[0]
@@ -892,7 +933,7 @@ async def control_test(
                 exc,
             )
             return await _state(request, device_id, session)
-        catalog = RegistryCatalog.from_file(runtime.settings.object_registry_path)
+        catalog = await asyncio.to_thread(RegistryCatalog.from_file, runtime.settings.object_registry_path)
         enum_entry = catalog.object_entry("power_mng_soc_strategy")
         bool_entry = catalog.object_entry("power_mng_use_grid_power_enable")
         session.code = code
@@ -932,12 +973,10 @@ async def commit(
     session = _live_session(request, device_id)
     if session.busy.locked():
         raise HTTPException(409, "The control test is running.")
-    # session.busy is the operation mutex, not a point-in-time flag: hold it across the whole
-    # validate -> identity re-check -> record -> set_capabilities -> session removal sequence so a
-    # concurrent control test cannot start a 0 W hold between the check and the awaited store, nor be
-    # orphaned by this request completing underneath it. control_test is the only other acquirer and
-    # none of the callees below take the lock, so this single acquisition cannot deadlock.
-    async with session.busy:
+    lock = verification_write_lock(request, device_id)
+    if lock.locked():
+        raise HTTPException(409, "A verification operation is running.")
+    async with lock, session.busy:
         state = await _state(request, device_id, session, readings=False)
         if not state.can_commit:
             raise HTTPException(
@@ -982,6 +1021,9 @@ async def commit(
                 dispatch, device_id, record_body, request.app.state.runtime.clock.now()
             )
             await dispatch.set_capabilities(device_id, records)
+            store = getattr(request.app.state, "admin_store", None)
+            if store is not None:
+                await store_thread(store.delete, AUTO_PAUSE_KEY_PREFIX + device_id)
         except CapabilityConflict as exc:
             raise _conflict(exc) from exc
         except ValueError as exc:
@@ -996,12 +1038,24 @@ async def commit(
 
 async def _automatic_attempt(request: Request, device_id: str) -> AutomaticVerificationStatus:
     """Collect a complete proof without operator input; incomplete evidence never opens the gate."""
+    lock = verification_write_lock(request, device_id)
+    if lock.locked():
+        return AutomaticVerificationStatus("retrying", "A verification operation is running.")
+    async with lock:
+        return await _automatic_attempt_locked(request, device_id)
+
+
+async def _automatic_attempt_locked(request: Request, device_id: str) -> AutomaticVerificationStatus:
     runtime = request.app.state.runtime
     dispatch = runtime.dispatch
-    if dispatch is None:
+    if dispatch is None or runtime.energy is None:
         return AutomaticVerificationStatus("blocked", "Battery control is not available.")
+    if runtime.shutting_down():
+        return AutomaticVerificationStatus("blocked", "The gateway is shutting down.")
     if await _automatic_paused(request.app, device_id):
         return AutomaticVerificationStatus("blocked", "Automatic verification was paused by an Expert.")
+    if runtime.energy is None or runtime.dispatch is not dispatch or runtime.shutting_down():
+        return AutomaticVerificationStatus("blocked", "Battery control is not available.")
     if _sessions(request).get(device_id) is not None:
         return AutomaticVerificationStatus("retrying", "An interactive verification is running.")
     blockers = await _preflight(request, device_id)
@@ -1022,6 +1076,13 @@ async def _automatic_attempt(request: Request, device_id: str) -> AutomaticVerif
         proof, sample = await _balance_proof(request, device_id)
         if sample is None or proof.battery_discharge_positive is None:
             raise _Blocked("Waiting for a conclusive battery power balance.")
+        if (
+            runtime.shutting_down()
+            or runtime.energy is None
+            or runtime.dispatch is not dispatch
+            or not runtime.settings.enable_write_support
+        ):
+            return AutomaticVerificationStatus("blocked", "Battery control is not available.")
         code, evidence, grid_result = await _run_hold_test(
             request, device_id, prove_grid=proof.grid_import_positive is None
         )
@@ -1037,7 +1098,7 @@ async def _automatic_attempt(request: Request, device_id: str) -> AutomaticVerif
             await _text(request, device_id, "svnversion", 64),
         ):
             raise _Blocked("The inverter identity changed during verification.")
-        catalog = RegistryCatalog.from_file(runtime.settings.object_registry_path)
+        catalog = await asyncio.to_thread(RegistryCatalog.from_file, runtime.settings.object_registry_path)
         enum_entry = catalog.object_entry("power_mng_soc_strategy")
         bool_entry = catalog.object_entry("power_mng_use_grid_power_enable")
         body = HardwareVerificationBody(
@@ -1056,16 +1117,15 @@ async def _automatic_attempt(request: Request, device_id: str) -> AutomaticVerif
             grid_import_positive=grid_sign,
             soc_target_unit=unit,
         )
-        async with verification_write_lock(request, device_id):
-            if await _automatic_paused(request.app, device_id):
-                return AutomaticVerificationStatus("blocked", "Automatic verification was paused by an Expert.")
-            if automatic_status(request.app, device_id).state == "verified":
-                return AutomaticVerificationStatus("verified")
-            records = [
-                replace(record, verified_by="automatic")
-                for record in verification_records(dispatch, device_id, body, runtime.clock.now())
-            ]
-            await dispatch.set_capabilities(device_id, records)
+        if await _automatic_paused(request.app, device_id):
+            return AutomaticVerificationStatus("blocked", "Automatic verification was paused by an Expert.")
+        if automatic_status(request.app, device_id).state == "verified":
+            return AutomaticVerificationStatus("verified")
+        records = [
+            replace(record, verified_by="automatic")
+            for record in verification_records(dispatch, device_id, body, runtime.clock.now())
+        ]
+        await dispatch.set_capabilities(device_id, records)
         log.info("Automatic hardware verification completed: device=%s model=%s firmware=%s", device_id, model, firmware)
         return AutomaticVerificationStatus("verified")
     except _Blocked as exc:

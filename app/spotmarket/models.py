@@ -2,6 +2,7 @@
 #
 # app/spotmarket/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Spot-market configuration and the vendor-neutral price types.
@@ -27,8 +28,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.clock import is_valid_iana_zone
-from app.clock import require_aware as _require_aware
+from app.core.clock import is_valid_iana_zone
+from app.core.clock import require_aware as _require_aware
 
 # A conservative bound on how many day-ahead intervals one snapshot may carry. A full day at
 # 15-minute resolution is 96; two days with a little headroom stays well under this.

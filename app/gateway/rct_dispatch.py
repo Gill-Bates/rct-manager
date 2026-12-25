@@ -2,12 +2,14 @@
 #
 # app/gateway/rct_dispatch.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """RCT adapter for the vendor-neutral battery dispatch port (REQ-054/055)."""
 
 from typing import Literal
 
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import CapabilityName, CapabilityRegistry
 from app.dispatch.models import (
     ControlTelemetry,
@@ -16,7 +18,6 @@ from app.dispatch.models import (
     PowerSetpoint,
 )
 from app.dispatch.soc_policy import SocTargetPolicyRegistry
-from app.errors import DeviceApiError
 from app.gateway.conventions import (
     RctBatteryPowerConvention,
     RctGridPowerConvention,

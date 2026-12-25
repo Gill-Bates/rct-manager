@@ -2,6 +2,7 @@
 #
 # tests/test_admin_design_rules.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Design rules of the administration GUI as static checks (no browser).
@@ -26,7 +27,7 @@ Rules:
  R6  Card grids define at most four columns (`.settings-grid`), a card may span a whole row via the
      shared `.card-span-all`.
  R7  `.btn-primary` themes every state, so no Bootstrap blue shows through (the disabled state used to).
- R8  Colours in the TSDB, settings-grid and primary-button rules come from tokens (var(--...)),
+ R8  Colours in the TSDB, metric-list, settings-grid and primary-button rules come from tokens (var(--...)),
      except the log console's terminal palette (listed in R8_ALLOWED_SELECTORS).
  R9  TSDB fields are built by the shared buildFieldControl() (setting-row, form-text), not by own
      wrappers.
@@ -46,6 +47,7 @@ Rules:
      `overflow-wrap: anywhere` or `word-break: break-all` as the mobile layout. The stacked rule
      and its label mechanism (`data-table-stack td::before { content: attr(data-label) }`) live
      once in the shared CSS.
+ R14 Log level is environment-only: no setting field, control or special normalization in the GUI.
 """
 
 import re
@@ -149,6 +151,11 @@ def check_r5_apply_bar(js: str, template: str) -> list[str]:
         problems.append("admin.js: R5 - the TSDB form must use the shared apply bar")
     if 'id="export-actions"' not in template:
         problems.append("tsdb.html: R5 - missing #export-actions container")
+    settings_pane = re.search(
+        r'id="tsdb-pane-settings".*?(?=id="tsdb-pane-caching")', template, re.DOTALL
+    )
+    if not settings_pane or 'id="export-actions"' not in settings_pane.group(0):
+        problems.append("tsdb.html: R5 - the Apply bar must live only in Settings")
     return problems
 
 
@@ -200,6 +207,7 @@ def check_r8_tokens(css: str) -> list[str]:
         watched = (
             ".settings-grid" in selector
             or ".btn-primary" in selector
+            or re.search(r"\.(?:metric-list|metric-pair|content-measure)\b", selector)
             or re.search(r"\.(tsdb|export)-", selector)
         )
         if not watched or any(allowed in selector for allowed in R8_ALLOWED_SELECTORS):
@@ -319,16 +327,14 @@ def _admin_js() -> str:
 
 
 def _tsdb_render(js: str) -> str:
-    return js[
-        js.index("function renderExportSettings(") : js.index(
-            "// Mirrors the server-side host plausibility"
-        )
-    ]
+    export = _read(JS_DIR / "admin-settings-export.js")
+    return export[export.index("function renderTsdbCache(") :]
 
 
 def test_r1_tsdb_has_no_own_layout_or_typography_css() -> None:
     assert check_r1_tsdb_css(_read(CSS_FILE)) == []
     assert check_r1_tsdb_css(".tsdb-section-copy h2 { font-weight: 700; }")
+    assert check_r1_tsdb_css(".tsdb-metrics dt { font-weight: 500; }")
 
 
 def test_r2_section_titles_are_h5_and_sentence_case() -> None:
@@ -363,6 +369,9 @@ def test_r5_tsdb_apply_bar_is_one_primary_button() -> None:
         "element('button', 'btn btn-info', applyLabel)",
     )
     assert check_r5_apply_bar(broken, template)
+    assert check_r5_apply_bar(
+        js, template.replace('id="tsdb-pane-settings"', 'id="other-pane"')
+    )
 
 
 def test_r6_card_grids_have_at_most_four_columns() -> None:
@@ -382,6 +391,8 @@ def test_r8_colours_come_from_tokens() -> None:
     assert check_r8_tokens(_read(CSS_FILE)) == []
     assert check_r8_tokens(".btn-primary { --bs-btn-disabled-bg: #0d6efd; }")
     assert check_r8_tokens(".settings-grid > .card { color: rgb(1 2 3); }")
+    assert check_r8_tokens(".metric-pair dt { color: #888; }")
+    assert check_r8_tokens(".content-measure { background: rgb(1 2 3); }")
 
 
 def test_r9_tsdb_fields_use_the_shared_field_builder() -> None:
@@ -536,3 +547,25 @@ def test_r13_wide_tables_use_the_shared_stacked_layout() -> None:
         slot_js,
         css + "\n.energy-plan-slot-table td { word-break: break-all; }",
     )
+
+
+def check_r14_no_log_level_control(sources: dict[str, str]) -> list[str]:
+    return [
+        f"{name}:{_line(text, match.start())}: R14 - log level is environment-only, not a GUI setting"
+        for name, text in sources.items()
+        for match in re.finditer(r"\blog_level\b", text)
+    ]
+
+
+def test_r14_log_level_is_not_a_gui_setting() -> None:
+    sources = {
+        path.name: _read(path)
+        for path in (*TEMPLATES.glob("*.html"), *JS_DIR.glob("*.js"))
+    }
+    assert check_r14_no_log_level_control(sources) == []
+    for sample in (
+        "{ key: 'log_level', label: 'Log level', type: 'select' }",
+        '<select id="setting-log_level"></select>',
+        "control.value = field.key === 'log_level' ? value.toUpperCase() : value;",
+    ):
+        assert check_r14_no_log_level_control({"sample": sample}), sample

@@ -2,6 +2,7 @@
 #
 # app/gateway/base.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """DeviceGateway port and vendor-neutral DTOs (Requirement 30.17, 30.19, 30.21).
@@ -14,7 +15,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Protocol
 
-from app.protocol.values import ScalarValue
+from gillbates_rct_protocol.values import ScalarValue
+
 from app.scheduling.budget import BudgetHandle
 
 

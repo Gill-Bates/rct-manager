@@ -1,6 +1,7 @@
 //
 // tests/js/admin-logout-snapshot.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Logout must not leave user-scoped dashboard state in localStorage. Run with Node's built-in

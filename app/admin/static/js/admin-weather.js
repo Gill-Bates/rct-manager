@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-weather.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -598,7 +599,27 @@ async function initWeather() {
     });
   }
   scheduleWeatherPreview({ immediate: true });
-  window.setInterval(() => { if (!document.hidden) scheduleWeatherPreview({ immediate: true, resetRetry: false }); }, 60_000);
+  const timer = window.setInterval(() => { if (weatherPreviewVisible()) scheduleWeatherPreview({ immediate: true, resetRetry: false }); }, 60_000);
+  const visibility = () => {
+    if (weatherPreviewVisible()) scheduleWeatherPreview({ immediate: true, resetRetry: false });
+    else stopWeatherPreview();
+  };
+  document.addEventListener('visibilitychange', visibility);
+  $('energy-tabs')?.addEventListener('shown.bs.tab', visibility);
+  window.addEventListener('pagehide', () => { clearInterval(timer); stopWeatherPreview(); document.removeEventListener('visibilitychange', visibility); });
+}
+
+function weatherPreviewVisible() {
+  const pane = $('energy-pane-weather');
+  return !document.hidden && (!pane || pane.classList.contains('active')) && !$('energy-tab-weather')?.parentElement?.hidden;
+}
+
+function stopWeatherPreview() {
+  clearTimeout(weatherPreviewTimer);
+  clearTimeout(weatherPreviewRetryTimer);
+  weatherPreviewController?.abort();
+  weatherPreviewController = null;
+  weatherPreviewGeneration++;
 }
 
 // On a manual latitude/longitude edit, re-derive the timezone from the new coordinates (debounced).
@@ -627,6 +648,7 @@ function scheduleWeatherPreview({ immediate = false, resetRetry = true } = {}) {
   clearTimeout(weatherPreviewTimer);
   clearTimeout(weatherPreviewRetryTimer);
   weatherPreviewRetryTimer = null;
+  if (!weatherPreviewVisible()) return;
   if (resetRetry) weatherPreviewRetryMs = 5_000;
   const run = () => previewWeather({ background: !resetRetry }).catch((error) => toast(messageFrom(error), 'danger'));
   if (immediate) { run(); return; }
@@ -643,11 +665,10 @@ const WEATHER_ERROR_FIELD_TO_CONTROL = { pv_peak_power_wp: 'pv_peak_power_kwp' }
 function setWeatherFieldError(key, message) {
   const control = weatherControlByField(key);
   if (!control) return false;
-  const container = control.parentElement;
   control.classList.add('is-invalid');
   control.setAttribute('aria-invalid', 'true');
   const errorId = `weather-${key}-error`;
-  let node = $('weather-fields')?.querySelector(`#${errorId}`) || $('weather-pv-fields')?.querySelector(`#${errorId}`);
+  let node = weatherContainers().map((container) => container.querySelector(`#${errorId}`)).find(Boolean);
   if (!node) {
     node = element('div', 'invalid-feedback d-block');
     node.id = errorId;
@@ -680,7 +701,7 @@ function clearWeatherFieldErrorFor(control) {
   control.classList.remove('is-invalid');
   control.removeAttribute('aria-invalid');
   control.removeAttribute('aria-describedby');
-  const node = $('weather-fields')?.querySelector(`#weather-${key}-error`) || $('weather-pv-fields')?.querySelector(`#weather-${key}-error`);
+  const node = weatherContainers().map((container) => container.querySelector(`#weather-${key}-error`)).find(Boolean);
   if (node) node.textContent = '';
 }
 
@@ -957,7 +978,7 @@ function renderWeatherPreview(result) {
 
 async function previewWeather({ background = false } = {}) {
   const target = $('weather-preview');
-  if (!target) return;
+  if (!target || !weatherPreviewVisible()) return;
   // A transient invalid number (e.g. a value being typed that is out of range) is not preview-fable:
   // skip the request so the backend never sees a 422 from an intermediate state, and leave the
   // current preview in place. A later edit that restores valid (or empty) values previews again.
@@ -968,6 +989,7 @@ async function previewWeather({ background = false } = {}) {
   const controller = new AbortController();
   const generation = ++weatherPreviewGeneration;
   weatherPreviewController = controller;
+  const timeout = setTimeout(() => controller.abort(), 15000);
   // The previous preview stays in place while the request runs (the template ships the initial
   // loading state), so a refresh swaps content once instead of flashing a spinner every time.
   try {
@@ -987,7 +1009,7 @@ async function previewWeather({ background = false } = {}) {
     if (result.status === 'unavailable' || result.status === 'error') {
       const delay = weatherPreviewRetryMs;
       weatherPreviewRetryMs = Math.min(delay * 2, WEATHER_PREVIEW_MAX_RETRY_MS);
-      weatherPreviewRetryTimer = setTimeout(() => scheduleWeatherPreview({ immediate: true, resetRetry: false }), delay);
+      weatherPreviewRetryTimer = setTimeout(() => scheduleWeatherPreview({ immediate: true, resetRetry: false }), pollDelay(delay));
     } else {
       weatherPreviewRetryMs = 5_000;
     }
@@ -1005,7 +1027,7 @@ async function previewWeather({ background = false } = {}) {
     target.replaceChildren(element('p', 'text-danger small mb-0', messageFrom(error)));
     throw error;
   } finally {
+    clearTimeout(timeout);
     if (generation === weatherPreviewGeneration) weatherPreviewController = null;
   }
 }
-

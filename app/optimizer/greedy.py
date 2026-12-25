@@ -2,6 +2,7 @@
 #
 # app/optimizer/greedy.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """A deterministic, pure greedy energy optimizer.
@@ -39,7 +40,7 @@ carry both as ``None``.
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.limits import MAX_POWER_W, TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
+from app.core.limits import MAX_POWER_W, TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.optimizer.align import align_energy, align_prices, build_grid
 from app.optimizer.models import (
     REASON_MAX_LENGTH,

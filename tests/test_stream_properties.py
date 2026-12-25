@@ -2,6 +2,7 @@
 #
 # tests/test_stream_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Properties 4 to 6 and stream edge cases."""
@@ -9,14 +10,11 @@
 import logging
 from itertools import pairwise
 
-from hypothesis import given, settings
-from hypothesis import strategies as st
-
-from app.protocol.crc import crc16_ccitt
-from app.protocol.escaping import escape_body
-from app.protocol.frames import Frame, encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import (
+from gillbates_rct_protocol.crc import crc16_ccitt
+from gillbates_rct_protocol.escaping import escape_body
+from gillbates_rct_protocol.frames import Frame, encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import (
     BOOTLOADER_MAGIC,
     LONG_COMMANDS,
     PLANT_BIT,
@@ -24,6 +22,9 @@ from app.protocol.types import (
     STOP_BYTE,
     Command,
 )
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 from tests.strategies import frames
 
 PROP = settings(max_examples=200, deadline=None)
@@ -100,7 +101,7 @@ def test_crc_error_does_not_smuggle_an_escaped_inner_frame(caplog) -> None:
     outer = bytearray(encode_frame(Frame(Command.RESPONSE, 0x55667788, encode_frame(inner))))
     outer[-1] ^= 0x01  # corrupt the CRC; the inner frame's own start byte stays escaped inside it
     parser = StreamParser()
-    with caplog.at_level(logging.WARNING, logger="app.protocol.stream"):
+    with caplog.at_level(logging.WARNING, logger="gillbates_rct_protocol.stream"):
         frames = parser.feed(bytes(outer))
     assert frames == []
     assert parser.stats.crc_errors == 1
@@ -203,7 +204,7 @@ def test_long_frame_recovery_logs_framing_error_not_oversize(caplog) -> None:
     body = b"\x01\x02" + bytes([STOP_BYTE, 0x99]) + b"\x03" * 10  # invalid escape pair 0x2D 0x99
     raw = bytes([START_BYTE]) + header + body
     parser = StreamParser(max_frame_bytes=4096)
-    with caplog.at_level(logging.DEBUG, logger="app.protocol.stream"):
+    with caplog.at_level(logging.DEBUG, logger="gillbates_rct_protocol.stream"):
         frames = parser.feed(raw)
     assert frames == []
     assert parser.stats.framing_errors == 1
@@ -235,8 +236,9 @@ def test_frame_class_assignment(
 ) -> None:
     import asyncio
 
-    from app.config import DeviceKey, EndpointKey
-    from app.protocol.types import FrameKind
+    from gillbates_rct_protocol.types import FrameKind
+
+    from app.core.config import DeviceKey, EndpointKey
     from app.transport.counters import EndpointCounters
     from app.transport.demux import Demultiplexer, PendingTransaction
 

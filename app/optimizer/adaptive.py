@@ -2,6 +2,7 @@
 #
 # app/optimizer/adaptive.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Adaptive next-day household-consumption forecast: everyday profile plus a consumption phase.
@@ -330,7 +331,7 @@ class _Replay:
         )
 
     # -- replay -------------------------------------------------------------------------------
-    def run(self, now: datetime) -> "_Replay":
+    def run(self, now: datetime) -> _Replay:
         self.end = floor_to_bucket(now)
         if not self.observed:
             return self

@@ -2,6 +2,7 @@
 #
 # app/dispatch/strategy.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Pure setpoint strategies for battery dispatch (REQ-014, REQ-030)."""

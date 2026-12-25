@@ -2,6 +2,7 @@
 #
 # app/api/docs_nav.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Sidebar and light/dark theme toggle for the Swagger UI page.
@@ -28,7 +29,7 @@ SIDEBAR_HTML = (
 # initialization (blocked by default-src 'self') is avoided and the page needs no CSP exception.
 DOCS_PAGE = (
     "<!DOCTYPE html>"
-    '<html><head><meta charset="utf-8">'
+    '<html lang="en"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
     '<link type="text/css" rel="stylesheet" href="/docs-static/swagger-ui.css">'
     '<link rel="shortcut icon" href="/favicon.ico">'
@@ -39,5 +40,4 @@ DOCS_PAGE = (
     + SIDEBAR_HTML
     + "</body></html>"
 )
-
 

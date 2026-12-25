@@ -2,9 +2,10 @@
 #
 # app/export/endpoint.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
-"""Host name / URL resolution for the push export (no dependency on app.config)."""
+"""Host name / URL resolution for the push export (no dependency on app.core.config)."""
 
 import ipaddress
 from dataclasses import dataclass

@@ -1,6 +1,7 @@
 //
 // tests/js/dashboard-battery-health.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the battery health dashboard widgets: per-inverter (serial) tiles, the
@@ -60,14 +61,16 @@ function harness(views, { devices, visibleIds } = {}) {
       api: async (url) => {
         paths.push(url);
         if (url === 'energy/planning-devices') return list;
-        return views[decodeURIComponent(/devices\/([^/]+)\//.exec(url)[1])];
+        const view = views[decodeURIComponent(/devices\/([^/]+)\//.exec(url)[1])];
+        if (view instanceof Error) throw view;
+        return view;
       },
       messageFrom: (error) => error.message,
     },
     RCTDashboardForecast: { chartLibrary: async () => FakeChart },
   };
   vm.runInNewContext(SOURCE, {
-    document, window, AbortController, setInterval() { }, encodeURIComponent, Date, Number, Math, Array, Object,
+    document, window, AbortController, setInterval() { }, clearInterval() {}, encodeURIComponent, Date, Number, Math, Array, Object,
     getComputedStyle: () => ({
       getPropertyValue: (name) => ({
         '--bs-body-color': theme.label,
@@ -134,6 +137,18 @@ test('live theme change recolors an existing chart', async () => {
   assert.equal(h.state.chart.options.scales.x.grid.color, '#333');
   assert.equal(h.state.chart.data.datasets[0].borderColor, '#abc');
   assert.deepEqual(h.state.chart.updates, ['none']);
+});
+
+
+test('all 32 inverter histories are included and one failed history remains an explicit unavailable row', async () => {
+  const views = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`d${index}`, { ...VIEW_A, inverter_serial: `SN-${index}` }]));
+  views.d4 = new Error('History unavailable');
+  const h = harness(views);
+  await h.pump();
+  assert.equal(h.paths.filter((path) => path.includes('battery-calibration-history')).length, 32);
+  assert.match(h.element('battery-usable-kwh-value').textContent, /Inv d31/);
+  assert.match(h.element('battery-usable-kwh-value').textContent, /History unavailable/);
+  assert.equal(h.configs[0].data.datasets.length, 31);
 });
 
 test('without a commissioning date the chart starts at the first measurement and says so', async () => {

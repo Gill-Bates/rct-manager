@@ -2,6 +2,7 @@
 #
 # tests/test_shipped_catalog.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Full PDF catalog, scalar write coverage and variable-length writes."""
@@ -9,11 +10,12 @@ import json
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.types import Command
 
-from app.catalog.registry import RegistryCatalog
-from app.errors import WriteRejected
-from app.protocol.frames import encode_frame
-from app.protocol.types import Command
+from app.core.errors import WriteRejected
 from app.security.allowlist import Allowlist
 from app.transport.types import make_frame
 
@@ -21,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_shipped_catalog_covers_protocol_and_scalar_writes():
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     assert len(catalog.entries()) == 894
     assert len(allowed) == 848  # 45 logger history queries are read-only, not writable
     for entry in catalog.entries():
@@ -47,8 +49,8 @@ def test_destructive_com_service_actions_are_not_writable_by_default():
 
     The two erase actions must stay denied unless an operator adds them to an own allowlist file.
     """
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     allowed.check('com_service', 18, action=True)  # a non-destructive action stays writable
     for code, label in [(6, 'erase_parameters_flash'), (11, 'erase_datalog')]:
         try:
@@ -77,8 +79,8 @@ async def test_long_string_write_accepts_nul_padded_readback(device_id):
     from tests.api_helpers import WRITE_TOKEN, make_settings, running_app
 
     settings = make_settings(
-        object_registry_path=ROOT / "app/catalog/objects.json",
-        write_allowlist_path=ROOT / "app/catalog/default_write_allowlist.json",
+        object_registry_path=shipped_registry_path(),
+        write_allowlist_path=ROOT / "app/security/default_write_allowlist.json",
         enable_write_support=True,
     )
     value = 'Plant Ä ' * 40
@@ -110,12 +112,12 @@ async def test_long_string_write_accepts_nul_padded_readback(device_id):
 ])
 def test_writesupport_reference_parameters(name, object_id, value, expected):
     """Wire samples independently checked against the reference's pinned rctclient 0.0.3."""
-    from app.protocol.values import decode_value, encode_value
+    from gillbates_rct_protocol.values import decode_value, encode_value
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     entry = catalog.object_entry(name)
     assert entry.object_id == object_id
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     allowed.check(name, value, action=False)
     wire = encode_value(entry.data_type, value, byte_width=entry.byte_width)
     assert wire.hex() == expected
@@ -123,8 +125,8 @@ def test_writesupport_reference_parameters(name, object_id, value, expected):
 
 
 def test_all_shipped_enums_use_reference_byte_width():
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     enums = [e for e in catalog.entries() if e.data_type.value == 't_enum']
     assert len(enums) == 15
     for entry in enums:
@@ -134,10 +136,11 @@ def test_all_shipped_enums_use_reference_byte_width():
 
 
 def test_day_eload_logger_has_separate_request_and_response_contract():
-    from app.errors import UnknownMetric
-    from app.protocol.types import DataType
+    from gillbates_rct_protocol.types import DataType
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    from app.core.errors import UnknownMetric
+
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     entry = catalog.object_entry("logger_day_eload_log_ts")
     assert (entry.data_type, entry.reply_type) == (DataType.INT32, DataType.TIMESERIES)
     assert not entry.writable and entry.is_compound
@@ -151,9 +154,9 @@ def test_day_eload_logger_has_separate_request_and_response_contract():
 
 
 def test_custom_allowlist_with_a_history_series_fails_closed_and_names_the_metric(tmp_path):
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     custom = tmp_path / "write_allowlist.json"
     custom.write_text(
         json.dumps({"version": 1, "entries": [
@@ -170,10 +173,11 @@ def test_custom_allowlist_with_a_history_series_fails_closed_and_names_the_metri
 
 
 def test_error_log_time_stamp_is_a_read_only_event_table_off_the_write_surface():
-    from app.errors import UnknownMetric
-    from app.protocol.types import DataType
+    from gillbates_rct_protocol.types import DataType
 
-    catalog = RegistryCatalog.from_file(ROOT / "app/catalog/objects.json")
+    from app.core.errors import UnknownMetric
+
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
     entry = catalog.object_entry("logger_error_log_time_stamp")
     # Request timestamp is t_int32, the reply is a response-only compound event table (not decoded).
     assert (entry.data_type, entry.reply_type) == (DataType.INT32, DataType.EVENT_TABLE)
@@ -184,5 +188,5 @@ def test_error_log_time_stamp_is_a_read_only_event_table_off_the_write_surface()
     with pytest.raises(UnknownMetric):
         catalog.describe("logger_error_log_time_stamp")
     # And it is no longer an approved write target.
-    allowed = Allowlist.load(ROOT / "app/catalog/default_write_allowlist.json", catalog)
+    allowed = Allowlist.load(ROOT / "app/security/default_write_allowlist.json", catalog)
     assert allowed.entry("logger_error_log_time_stamp") is None

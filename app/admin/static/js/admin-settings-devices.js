@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-settings-devices.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -41,7 +42,7 @@
   // index, because the list is replaced by the server's answer after every add and delete.
   let deviceUid = 0;
   function withUid(device) { if (!device._uid) device._uid = `d${++deviceUid}`; return device; }
-  // The list always mirrors the server state: there is no draft, each add or delete is saved at once.
+   // Saved rows mirror the server; the unsaved add form remains in its existing DOM.
   function adoptDevices(list) {
     settingsDraft.devices = (list || []).map(withUid);
     return settingsDraft.devices;
@@ -70,9 +71,18 @@
   // The one place that sends the device list: a full-list PUT that reconfigures the live
   // connections without a restart. Throws the api() error; the caller reports it inline.
   async function commitDevices(next) {
-    const payload = { devices: devicesPayload(next) };
-    const result = await api('settings', { method: 'PUT', body: JSON.stringify(payload) });
-    settingsCommitted = result.settings || { ...settingsCommitted, ...payload };
+     const payload = { devices: devicesPayload(next), devices_before: devicesPayload(settingsCommitted.devices || []) };
+     let result;
+     try {
+       result = await api('settings', { method: 'PUT', body: JSON.stringify(payload) });
+     } catch (error) {
+       if (error?.status === 409) {
+         await ensureDeviceDraft(true).catch(() => { });
+         renderDeviceList();
+       }
+       throw error;
+     }
+     settingsCommitted = result.settings || { ...settingsCommitted, devices: payload.devices };
     adoptDevices(structuredClone(settingsCommitted.devices || payload.devices));
     if (page === 'dashboard') {
       $('inverter-onboarding-hint').hidden = settingsDraft.devices.length !== 0;
@@ -83,7 +93,7 @@
 
   function deviceFailureMessage(error, action) {
     const reason = messageFrom(error);
-    if (error?.status === 409) return `The change was rejected and rolled back (${reason}). The previous configuration is still active.`;
+     if (error?.status === 409) return `The change was rejected and rolled back (${reason}). Review the current inverter list before retrying.`;
     if (error?.status === 504) return `${action} timed out (${reason}). Check the dashboard before retrying.`;
     return `${action} failed (${reason}).`;
   }
@@ -153,26 +163,32 @@
     return row;
   }
 
-  // The dashboard never does the sensitive settings read on first paint (SEC-06), so the draft can
-  // be empty when a card's trash icon is used. Load it once on demand before resolving the device.
-  async function ensureDeviceDraft() {
-    if (Array.isArray(settingsDraft.devices)) return;
-    const result = await api('settings');
-    settingsCommitted = structuredClone(result.settings || {});
-    settingsDraft = structuredClone(settingsCommitted);
-    runningInContainer = result.in_container === true;
-    if (Object.hasOwn(settingsDraft, 'devices')) adoptDevices(settingsDraft.devices);
+   // Refresh saved rows without replacing unrelated drafts or the unsaved add-form controls.
+   async function ensureDeviceDraft(refresh = false) {
+     if (!refresh && Array.isArray(settingsDraft.devices)) return;
+     const result = await api('settings');
+     settingsCommitted = structuredClone(result.settings || {});
+     runningInContainer = result.in_container === true;
+     adoptDevices(structuredClone(settingsCommitted.devices || []));
   }
 
   // The dashboard card's trash icon reuses the modal's delete flow. It maps the GET /devices card to
   // the draft inverter by its server-assigned id (device.id === draft.device_id) and then hands off
   // to removeDevice, so the confirm dialog, busy-guard, PUT /settings and refresh cannot drift.
   async function removeDashboardDevice(ref, button) {
-    if (deviceUi.busy) return;
-    await ensureDeviceDraft();
-    const device = (settingsDraft.devices || []).find((entry) => entry.device_id === ref.removeId);
-    if (!device) return;
-    await removeDevice(device._uid, button);
+     if (deviceUi.busy) return;
+     if (button.disabled) return;
+     button.disabled = true;
+     button.setAttribute('aria-busy', 'true');
+     try {
+       await ensureDeviceDraft(true);
+       const device = (settingsDraft.devices || []).find((entry) => entry.device_id === ref.removeId);
+       if (!device) { toast('The inverter list changed. Reload the dashboard before retrying.', 'warning'); return; }
+       await removeDevice(device._uid, button);
+     } finally {
+       button.disabled = false;
+       button.setAttribute('aria-busy', 'false');
+     }
   }
 
   // Deleting reconfigures the live connections and resets the inverter's evidence and modes, so it
@@ -191,19 +207,26 @@
     if (!accepted) { if (button.isConnected) button.focus(); return; }
     setDeviceMessage('status', '');
     setDeviceBusy(true);
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+     const editorVisible = Boolean(document.getElementById('device-editor')?.getClientRects().length);
     let failed = false;
     try {
       await commitDevices(settingsDraft.devices.filter((other) => other !== device));
       renderDeviceList();
       setDeviceMessage('status', `Inverter ${label} removed.`);
+       if (!editorVisible) toast(`Inverter ${label} removed.`);
     } catch (error) {
       failed = true;
       setDeviceMessage('error', deviceFailureMessage(error, 'Removing the inverter'));
+       if (!editorVisible) toast(deviceFailureMessage(error, 'Removing the inverter'), 'danger');
     } finally {
       setDeviceBusy(false);
+      button.disabled = false;
+      button.setAttribute('aria-busy', 'false');
     }
     const editor = document.getElementById('device-editor');
-    if (!editor) return;
+     if (!editor || !editorVisible) { if (button.isConnected) button.focus(); return; }
     const target = failed && button.isConnected ? button : editor.querySelector('.device-settings-item button') || editor.querySelector('#device-new-host');
     target?.focus();
   }

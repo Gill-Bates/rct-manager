@@ -2,6 +2,7 @@
 #
 # app/dispatch/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-neutral battery dispatch models (REQ-010, REQ-054, REQ-101)."""
@@ -12,7 +13,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from app.clock import require_aware
+from app.core.clock import require_aware
 
 NOTE_MAX_LENGTH = 200
 
@@ -302,7 +303,7 @@ def _strict_number(value: object, field_name: str, kind: type) -> int | float:
 
 
 def _tz_aware(value: datetime, field_name: str) -> datetime:
-    # Defer to the project's single awareness rule (app.clock): a tzinfo that actually yields a UTC
+    # Defer to the project's single awareness rule (app.core.clock): a tzinfo that actually yields a UTC
     # offset, not merely a non-None tzinfo (P3-2 DRY). require_aware raises the same ValueError.
     require_aware(value, field_name)
     return value
@@ -398,7 +399,7 @@ _SNAPSHOT_REQUIRED: frozenset[DispatchState] = frozenset(
 )
 
 
-def validate_record_invariants(record: "DispatchRecord") -> None:
+def validate_record_invariants(record: DispatchRecord) -> None:
     """Reject state/intent/snapshot/restore_required combinations the state machine cannot have
     produced itself (C5). Called only at the persistence boundary (``from_dict``), not on every
     in-memory transition the controller makes under its own control.
@@ -472,7 +473,7 @@ class DispatchRecord:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict) -> "DispatchRecord":
+    def from_dict(cls, data: dict) -> DispatchRecord:
         """Fail-closed deserialization (C1): a record that cannot be read whole is never silently
         treated as a clean IDLE record. Missing or malformed safety-deciding fields raise
         ``DispatchRecordCorrupt`` instead of being defaulted.

@@ -2,6 +2,7 @@
 #
 # app/energy/base.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The port the routers see. ``app/api/runtime.py`` keeps its "ports only, no adapter types" rule by

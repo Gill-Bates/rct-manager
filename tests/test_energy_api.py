@@ -2,6 +2,7 @@
 #
 # tests/test_energy_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The Energy Manager HTTP surfaces, end to end against the fake inverter network.
@@ -20,6 +21,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.catalog import shipped_registry_path
+from gillbates_rct_protocol.catalog.base import is_numeric
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.types import WRITE_COMMANDS
+from gillbates_rct_protocol.values import encode_value
 from starlette.requests import Request
 
 from app.admin.energy_verification import (
@@ -36,15 +42,11 @@ from app.api.app_factory import (
     create_app,
 )
 from app.api.problems import _is_write_path
-from app.catalog.base import is_numeric
-from app.catalog.registry import RegistryCatalog
 from app.energy.models import EnergyMode, ModeRecord
 from app.gateway.battery_inventory import (
     CapacityCalibrationSample,
     MeasuredBatteryCapacity,
 )
-from app.protocol.types import WRITE_COMMANDS
-from app.protocol.values import encode_value
 from app.scheduling.shutdown import ShutdownPlan
 from tests.api_helpers import (
     DISPATCH_WRITE_NAMES,
@@ -121,7 +123,7 @@ def characterization_settings(tmp_path: Path, **overrides):
     path = Path(settings.object_registry_path)
     registry = json.loads(path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     names = {
         "power_mng_battery_type",
@@ -1402,8 +1404,10 @@ def _capabilities(entry: dict) -> dict[str, dict]:
     return {item["name"]: item for item in entry["capabilities"]}
 
 
+@pytest.mark.parametrize("soc_target_unit", ["ratio", "percent"])
 async def test_hardware_verification_is_atomic_and_round_trips_its_evidence(
     tmp_path: Path,
+    soc_target_unit: str,
 ) -> None:
     async with running_app(energy_settings(tmp_path)) as harness:
         headers = await admin_session(harness)
@@ -1426,12 +1430,16 @@ async def test_hardware_verification_is_atomic_and_round_trips_its_evidence(
         assert _capabilities(after_refusal[0]) == _capabilities(before[0])
 
         saved = await harness.client.put(
-            VERIFICATION_URL, headers=headers, json=VERIFICATION
+            VERIFICATION_URL, headers=headers, json={**VERIFICATION, "soc_target_unit": soc_target_unit}
         )
         assert saved.status_code == 200, saved.text
         caps = _capabilities(saved.json())
         assert {caps[name]["status"] for name in _VERIFICATION_NAMES} == {"verified"}
         write = caps["write_path_convention"]
+        assert write["soc_target_unit"] == soc_target_unit
+        assert all(c["soc_target_unit"] is None for name, c in caps.items() if name != "write_path_convention")
+        listed = (await harness.client.get("/admin/api/energy/devices", headers=headers)).json()[0]
+        assert _capabilities(listed)["write_path_convention"]["soc_target_unit"] == soc_target_unit
         # The flags the form prefills from must come back, or a reload loses them.
         assert (
             write["write_frame_layout_verified"] is True
@@ -1445,6 +1453,9 @@ async def test_hardware_verification_is_atomic_and_round_trips_its_evidence(
             caps["battery_power_sign_convention"]["battery_discharge_positive"] is False
         )
         assert caps["grid_power_sign_convention"]["grid_import_positive"] is False
+        revoked = await harness.client.delete(VERIFICATION_URL, headers=headers)
+        assert revoked.status_code == 200, revoked.text
+        assert _capabilities(revoked.json())["write_path_convention"]["soc_target_unit"] == soc_target_unit
 
 
 async def test_revoking_the_verification_changes_only_the_status(
@@ -1558,6 +1569,9 @@ async def test_hardware_verification_needs_a_session_and_validates_the_body(
             await harness.client.put(VERIFICATION_URL, json=VERIFICATION)
         ).status_code == 403
         headers = await admin_session(harness)
+        missing_unit = {key: value for key, value in VERIFICATION.items() if key != "soc_target_unit"}
+        response = await harness.client.put(VERIFICATION_URL, headers=headers, json=missing_unit)
+        assert response.status_code == 422, response.text
         for bad in (
             {"enum_byte_width": 9},
             {"note": ""},
@@ -1912,6 +1926,7 @@ async def test_the_admin_gui_fails_fast_when_the_inverter_is_not_connected(
     async with running_app(energy_settings(tmp_path)) as harness:
         seed_payloads(harness)
         headers = await admin_session(harness)
+        await wait_startup_traffic_done(harness.app)
         gateway = harness.runtime.gateway
         real = gateway.device_status
         for state in (
@@ -2832,7 +2847,7 @@ async def test_dynamic_plan_uses_real_module_inventory_without_capacity_override
     registry_path = Path(config.object_registry_path)
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     module_names = {
         f"{prefix}_module_sn_{slot}"
@@ -2939,7 +2954,7 @@ from app.admin.forecast_refresh import (
     refresh_solar_forecast,
     refresh_spot_market,
 )
-from app.clock import SystemClock
+from app.core.clock import SystemClock
 from app.spotmarket.base import SpotMarketNotAvailableYet
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -3038,7 +3053,7 @@ def _module_inventory_settings(tmp_path: Path, *, enable_write_support: bool = F
     registry_path = Path(config.object_registry_path)
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     production = json.loads(
-        (ROOT / "app/catalog/objects.json").read_text(encoding="utf-8")
+        (shipped_registry_path()).read_text(encoding="utf-8")
     )
     module_names = {
         f"{prefix}_module_sn_{slot}"
@@ -3288,13 +3303,14 @@ async def test_stored_forecast_data_wakes_the_background_planner(
             _stub_weather_timezone(harness)
             _seed_battery_readings(runtime)
             service = harness.app.state.planning_services["main"]
-            # Observe, never drive: every background recompute result is recorded here.
+            # Observe, never drive: every background recompute is recorded with its start instant.
             results: list = []
             recompute_once = service._recompute_once
 
             async def observed():
+                started = clock.now()
                 plan = await recompute_once()
-                results.append(plan)
+                results.append((started, plan))
                 return plan
 
             service._recompute_once = observed
@@ -3304,7 +3320,7 @@ async def test_stored_forecast_data_wakes_the_background_planner(
 
             # Manual without forecasts: the planner finds nothing and goes back to its long tick.
             await arm(harness, mode="manual")
-            await _eventually(lambda: results and results[-1] is None)
+            await _eventually(lambda: results and results[-1][1] is None)
             headers = await admin_session(harness)
             for path, body in (
                 (SPOT_CONFIG, _spot_body()),
@@ -3329,18 +3345,18 @@ async def test_stored_forecast_data_wakes_the_background_planner(
 
             # After the publication grace an unpublished auction is a failed refresh, not a lost plan.
             # Setting the refresh event stands in for the loop's own wake-up at the pinned time.
-            clock.set(
-                day_ahead_available_from(today + timedelta(days=1)) + PUBLICATION_GRACE
-            )
+            jump = day_ahead_available_from(today + timedelta(days=1)) + PUBLICATION_GRACE
+            clock.set(jump)
             _seed_battery_readings(runtime)
-            computed = len(results)
             harness.app.state.spotmarket_refresh_event.set()
             await _eventually(
                 lambda: "not published"
                 in str(harness.app.state.admin_store.get("spot_refresh_status") or "")
             )
             service.request_recompute()
-            await _eventually(lambda: len(results) > computed)
+            # An earlier wake-triggered recompute may still finish under the old clock and be invalidated.
+            await _eventually(lambda: any(started >= jump for started, _ in results))
+            await _eventually(lambda: service.current_view() is not None)
             assert service.current_view().plan.slots[-1].end == today_end
 
             spot_provider.tomorrow_published = True
@@ -3488,6 +3504,102 @@ async def test_spot_market_config_requires_an_admin_session(tmp_path: Path) -> N
         assert anonymous.status_code in (401, 403)
 
 
+def test_spot_preview_current_price_is_independent_of_tomorrow_summary() -> None:
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from app.admin.energy_api import _preview_from_snapshot
+
+    zone = ZoneInfo("Europe/Berlin")
+    now = datetime(2026, 1, 15, 15, 0, tzinfo=zone)
+
+    def snapshot(start, price):
+        return SpotPriceSnapshot(
+            provider=SpotMarketProvider.ENERGY_CHARTS,
+            bidding_zone="DE-LU",
+            currency="EUR",
+            fetched_at=now.astimezone(UTC),
+            intervals=(SpotPriceInterval(start, start + timedelta(minutes=15), Decimal(price)),),
+            timezone=zone.key,
+        )
+
+    today = snapshot(now, "0.12")
+    tomorrow = snapshot(now + timedelta(days=1), "0.30")
+    view = _preview_from_snapshot(today, None, tomorrow, now=now)
+    assert view.current_price_eur_per_kwh == 0.12
+    assert view.min_price_eur_per_kwh == view.max_price_eur_per_kwh == 0.30
+    assert len(view.today_intervals) == len(view.next_day_intervals) == 1
+
+
+def test_energy_store_unavailable_uses_canonical_admin_error() -> None:
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.admin.energy_api import _admin_store_or_503
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    with pytest.raises(HTTPException) as caught:
+        _admin_store_or_503(request)
+    assert caught.value.status_code == 503
+    assert caught.value.detail == "Administration is unavailable"
+
+
+def test_spot_preview_skips_unreadable_zone_and_keeps_next_valid_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from app.admin import energy_api
+
+    def zone(name):
+        if name == "unreadable":
+            raise PermissionError("unreadable zone")
+        return ZoneInfo(name)
+
+    monkeypatch.setattr(energy_api, "ZoneInfo", zone)
+    assert (
+        energy_api._preview_zone(SimpleNamespace(timezone="unreadable"), SimpleNamespace(timezone="Europe/Berlin")).key
+        == "Europe/Berlin"
+    )
+
+
+def test_dashboard_without_spot_configuration_reports_disabled() -> None:
+    from types import SimpleNamespace
+
+    from app.admin.energy_api import dashboard_forecast
+
+    runtime = SimpleNamespace(clock=SimpleNamespace(now=lambda: datetime(2026, 1, 15, 15, tzinfo=UTC)))
+    store = SimpleNamespace(get_spot_market_intervals=lambda _key: [], get=lambda _key: None)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=runtime, admin_store=store)))
+
+    async def scenario():
+        result = await dashboard_forecast(request, None, ["spot_current"])
+        assert result["spot"]["status"] == "disabled"
+        assert result["spot"]["current_price_ct_per_kwh"] is None
+
+    asyncio.run(scenario())
+
+
+def test_weather_put_and_get_share_active_geocoder_attribution() -> None:
+    import threading
+    from types import SimpleNamespace
+
+    from app.admin.energy_api import WeatherConfigBody, get_weather_config, put_weather_config
+
+    store = SimpleNamespace(
+        forecast_write_lock=threading.Lock(), put=lambda *args: None, clear_solar_forecast_intervals=lambda: None
+    )
+    state = SimpleNamespace(admin_store=store, solar_geocoder=SimpleNamespace(location_attribution="Active geocoder"))
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+
+    async def scenario():
+        saved = await put_weather_config(request, WeatherConfigBody(enabled=False), None)
+        assert saved == get_weather_config(request, None)
+        assert saved.provider_meta.location_attribution == "Active geocoder"
+
+    asyncio.run(scenario())
+
+
 async def test_spot_market_preview_summarises_a_fetched_snapshot(
     tmp_path: Path,
 ) -> None:
@@ -3552,8 +3664,7 @@ async def test_spot_market_preview_summarises_a_fetched_snapshot(
         assert len(body["today_intervals"]) == 3
         assert len(body["next_day_intervals"]) == 3
         assert len(body["yesterday_intervals"]) == 3
-        # The summary (min/max) prefers tomorrow's series when it is published. "Now" (01-02) is not
-        # inside tomorrow's intervals (01-03), so there is no current price for that series.
+        # These three quarters are at midnight, outside the current interval in this fixture.
         assert body["current_price_eur_per_kwh"] is None
 
 
@@ -4029,6 +4140,7 @@ async def test_weather_config_defaults_then_saves_and_reloads(tmp_path: Path) ->
         _stub_weather_timezone(harness)
         _stub_background_refreshes(harness)
         headers = await admin_session(harness)
+        harness.app.state.solar_geocoder = type("Geocoder", (), {"location_attribution": "Active geocoder"})()
         default = await harness.client.get(WEATHER_CONFIG, headers=headers)
         assert default.status_code == 200, default.text
         body = default.json()
@@ -4050,6 +4162,7 @@ async def test_weather_config_defaults_then_saves_and_reloads(tmp_path: Path) ->
         assert stored["latitude"] == pytest.approx(51.1798)
         assert stored["timezone"] == "Europe/Berlin"
         assert stored["pv_peak_power_wp"] == 10000.0
+        assert stored["provider_meta"]["location_attribution"] == "Active geocoder"
 
         reloaded = await harness.client.get(WEATHER_CONFIG, headers=headers)
         assert reloaded.json() == stored

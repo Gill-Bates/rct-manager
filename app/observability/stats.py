@@ -2,6 +2,7 @@
 #
 # app/observability/stats.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """In-process statistics that the exporter only reads."""
@@ -40,3 +41,14 @@ class ServiceCounters:
     export_success: int = 0
     export_failures: int = 0
     export_last_success_unix: float | None = None
+    export_buffer_available: bool | None = None
+    export_buffer_records: int = 0
+    export_buffer_bytes: int = 0
+    export_buffer_rejected_records: int = 0
+    export_buffer_rejected_bytes: int = 0
+    export_buffer_oldest_unix: float | None = None
+    internal_available: bool | None = None
+    internal_series: int = 0
+    internal_buffer_points: int = 0
+    internal_chunks: int = 0
+    internal_raw_floor_us: int = 0

@@ -2,6 +2,7 @@
 #
 # app/security/client_ip.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Source address resolution (Requirement 13.8 to 13.11; ASVS v5.0.0-16.2.1)."""
@@ -9,7 +10,7 @@
 from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Network, IPv6Network, ip_address
 
-from app.hostnames import strip_ipv6_brackets
+from app.utilities.hostnames import strip_ipv6_brackets
 
 type Network = IPv4Network | IPv6Network
 

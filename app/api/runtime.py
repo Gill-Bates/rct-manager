@@ -2,6 +2,7 @@
 #
 # app/api/runtime.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Runtime state shared with the routers through ``app.state.runtime``; ports only, no adapter types."""
@@ -12,16 +13,16 @@ from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
+from gillbates_rct_protocol.catalog.base import MetricCatalog
 
 from app.api.models import DeviceReadiness
-from app.catalog.base import MetricCatalog
-from app.clock import Clock
-from app.config import DeviceEntry, Settings
+from app.core.clock import Clock
+from app.core.config import DeviceEntry, Settings
+from app.core.errors import DeviceApiError, UnknownDevice, UnknownMetric
 from app.dispatch.base import BatteryDispatchPort
 from app.dispatch.battery_facts import NoVerifiedCapacity, VerifiedCapacityPort
 from app.energy.base import EnergyManagerPort
 from app.energy.readings import EnergyReadingsPort
-from app.errors import DeviceApiError, UnknownDevice, UnknownMetric
 from app.gateway.base import DeviceGateway, DeviceState
 from app.gateway.vendor import VendorDiagnostics
 from app.observability.exporter import MetricsExporter

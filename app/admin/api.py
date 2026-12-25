@@ -2,6 +2,7 @@
 #
 # app/admin/api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """JSON API for the local browser administration interface."""
@@ -22,34 +23,35 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from gillbates_rct_protocol.catalog.base import is_numeric
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.admin.updates import check_for_updates
 from app.api.restart import in_container, probe_listener
-from app.catalog.base import is_numeric
-from app.config import (
+from app.core.config import (
     DEVICE_ID_PATTERN,
     DISPLAY_NAME_MAX,
     MAX_DEVICES,
     Settings,
     TokenRole,
 )
+from app.core.errors import ConfigError, ReconfigurationBuildError
 from app.dispatch.controller import ReconfigurationRejected
 from app.dispatch.models import DispatchState
 from app.energy.models import EnergyMode
 from app.energy.readings import EnergyReadings, absent_readings
-from app.errors import ConfigError, ReconfigurationBuildError
 from app.gateway.battery_inventory import (
     _BATTERY_TOWER_PREFIXES,
     _battery_module_report,
     _battery_tower_present,
 )
+from app.gateway.battery_inventory import BATTERY_STATUS2_BITS as _BATTERY_STATUS2_BITS
 from app.gateway.cache import CacheFreshness
 from app.gateway.rct_dispatch import RctDispatchGateway
-from app.hostnames import strip_ipv6_brackets
 from app.security.client_ip import ClientIpResolver
 from app.security.dependencies import source_address
 from app.security.ratelimit import admin_session_key
+from app.utilities.hostnames import strip_ipv6_brackets
 
 router = APIRouter(prefix="/admin/api", include_in_schema=False)
 _COOKIE = "rct_admin_session"
@@ -58,18 +60,6 @@ _CSRF_COOKIE = "rct_admin_csrf"
 # Community-observed bit meanings for battery.status2 (OID 0xDE3D20D, t_int32). RCT's own protocol
 # document (docs/reference) has no bit table for this object; these flags come from user-reported
 # RCT community observations (ioBroker RCT adapter) and are not an official vendor specification.
-_BATTERY_STATUS2_BITS: dict[int, str] = {
-    0x001: "Disconnected",
-    0x002: "Syncing",
-    0x004: "Connecting",
-    0x008: "Calibrating",
-    0x100: "Balancing",
-    0x200: "Low voltage",
-    0x400: "Calibrating",
-    0x800: "Balance due",
-}
-
-
 def _battery_status2_label(value: int) -> str:
     """Best-effort, bitwise decoding into short badge texts; an unrecognized bit keeps its raw code."""
     if value == 0:
@@ -106,6 +96,7 @@ _EXPORT_RESTART_KEYS = frozenset(
         "db_type",
         "metrics_export_enabled",
         "metrics_export_interval_seconds",
+        "internal_retention_days",
         "influxdb_hostname",
         "influxdb_port",
         "influxdb_tls_enabled",
@@ -139,7 +130,6 @@ _EDITABLE = (
             "devices",
             "bind_address",
             "bind_port",
-            "log_level",
             "behind_reverse_proxy",
             "trusted_proxies",
             "forwarded_header",
@@ -171,7 +161,6 @@ _LIVE = (
             "metrics_rate_limit_requests",
             "metrics_rate_limit_window_seconds",
             "enable_write_support",
-            "log_level",
             "trusted_proxies",
             "forwarded_header",
         }
@@ -195,7 +184,6 @@ _SESSION_ONLY_SETTINGS = frozenset(
         "devices",
         "docs_public",
         "bind_port",
-        "log_level",
     }
 )
 # Export target and credentials: a PAT could redirect metrics and stored credentials to another host.
@@ -203,6 +191,7 @@ _SESSION_ONLY_SETTINGS = frozenset(
 _EXPORT_TARGET_SETTINGS = frozenset(
     {
         "db_type",
+        "internal_retention_days",
         "influxdb_hostname",
         "influxdb_port",
         "influxdb_tls_enabled",
@@ -243,6 +232,7 @@ _LIVE_CHANGE_LOCK = threading.Lock()
 # Settings keys whose change needs a live transition on the event loop.
 _TRANSITION_KEYS = _EXPORT_RESTART_KEYS | _DEVICE_LIVE_KEYS | {"enable_write_support"}
 log = logging.getLogger(__name__)
+_BOOLEAN = TypeAdapter(bool)
 
 
 def update_write_names(
@@ -306,7 +296,15 @@ def _public_scheme(request: Request) -> str:
     return request.url.scheme
 
 
+_SAME_ORIGIN_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
 def _same_origin(request: Request) -> bool:
+    # Browsers set Sec-Fetch-Site themselves and scripts cannot forge it, so it does not depend on
+    # the proxy's scheme; Origin/Referer below is the fallback for clients that do not send it.
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site.strip().lower() in _SAME_ORIGIN_FETCH_SITES
     base = f"{_public_scheme(request)}://{request.url.netloc}"
     origin = request.headers.get("origin")
     if origin:
@@ -547,7 +545,6 @@ async def events(request: Request) -> StreamingResponse:
         generator(),
         media_type="text/event-stream",
         headers={
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",  # tell nginx not to buffer the stream
         },
     )
@@ -555,7 +552,7 @@ async def events(request: Request) -> StreamingResponse:
 
 @router.get("/check-updates")
 def check_updates(request: Request, response: Response, force: bool = False) -> dict:
-    """Check the latest RCT REST API release for a signed-in administrator."""
+    """Check the latest RCT Manager release for a signed-in administrator."""
     require_admin(request)
     response.headers["Cache-Control"] = "no-store" if force else "private, max-age=300"
     return check_for_updates(force=force)
@@ -909,21 +906,24 @@ def _changed_session_only(request: Request, body: dict[str, Any]) -> set[str]:
     # Switching the scrape endpoint on is a privilege change only where it would serve metrics
     # without a token (token requirement off, or trusted scrape sources configured). Switching it
     # off, or on behind the token requirement, stays available to a PAT.
-    if body.get("enable_metrics_endpoint") is True and not current.get(
-        "enable_metrics_endpoint"
-    ):
-        require_token = body.get(
-            "metrics_require_token", current.get("metrics_require_token")
-        )
-        if not require_token or current.get("metrics_trusted_sources"):
-            changed.add("enable_metrics_endpoint")
+    try:
+        enabling_metrics = _BOOLEAN.validate_python(body.get("enable_metrics_endpoint", False))
+        require_token = _BOOLEAN.validate_python(body.get("metrics_require_token", current.get("metrics_require_token")))
+    except ValidationError as exc:
+        raise HTTPException(400, "Invalid setting") from exc
+    if (enabling_metrics and not current.get("enable_metrics_endpoint")
+            and (not require_token or current.get("metrics_trusted_sources"))):
+        changed.add("enable_metrics_endpoint")
     return changed
 
 
 @router.put("/settings")
 def put_settings(body: dict[str, Any], request: Request) -> dict:
     session = require_admin(request, mutation=True)
-    if not body or set(body) - _EDITABLE:
+    devices_before = body.get("devices_before")
+    if "devices_before" in body and ("devices" not in body or devices_before is None):
+        raise HTTPException(400, "An inverter-list snapshot requires an inverter change")
+    if not body or set(body) - (_EDITABLE | {"devices_before"}):
         raise HTTPException(400, "Unknown or empty setting")
     body = {
         k: v for k, v in body.items() if not (k in _SECRET_EDITABLE and v == "")
@@ -932,6 +932,8 @@ def put_settings(body: dict[str, Any], request: Request) -> dict:
         raise HTTPException(400, "Unknown or empty setting")
     if "devices" in body:
         body["devices"] = _normalize_devices(body["devices"])
+    if "devices_before" in body:
+        body["devices_before"] = _normalize_devices(body["devices_before"])
     if session is None and _changed_session_only(request, body):
         raise HTTPException(403, "Administration session required")
     needs_transition = bool(_TRANSITION_KEYS & set(body))
@@ -964,10 +966,15 @@ def _put_settings_locked(
         _SETTINGS_LOCK
     ):  # keeps concurrent autosaves from publishing an older merge last
         previous = request.app.state.admin_desired_settings
+        if session is None and _changed_session_only(request, body):
+            raise HTTPException(403, "Administration session required")
         try:
-            updated = _store(request).merge_operator_settings(previous, body)
+            changes = {key: value for key, value in body.items() if key != "devices_before"}
+            updated = _store(request).merge_operator_settings(previous, changes, devices_before=body.get("devices_before"))
         except ValidationError as exc:
             raise HTTPException(400, "Invalid setting") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         request.app.state.admin_desired_settings = updated
         changed_export_keys = {
             key
@@ -979,8 +986,6 @@ def _put_settings_locked(
             update={key: getattr(updated, key) for key in _LIVE}
         )
         request.app.state.security.tokens.set_auth_required(updated.auth_required)
-        if "log_level" in body:
-            _apply_log_level(previous.log_level, updated.log_level)
         if {"trusted_proxies", "forwarded_header"} & set(body):
             # One reference swap: a request sees the old or the new trust list, never a mix.
             request.app.state.security.client_ip = ClientIpResolver(
@@ -1000,16 +1005,20 @@ def _put_settings_locked(
                 updated.metrics_rate_limit_window_seconds,
             )
     write_warnings: dict[str, Any] = {}
+    write_failure: HTTPException | None = None
     if updated.enable_write_support and not previous.enable_write_support:
         try:
             _enable_write_support(request, write_generation)
         except ConfigError as exc:
             _revert_write_support(request, write_generation)
-            raise HTTPException(
+            write_failure = HTTPException(
                 409,
                 "The write allowlist could not be loaded; write access stays off. "
                 "The other settings of this request were saved.",
-            ) from exc
+            )
+            write_failure.__cause__ = exc
+        except HTTPException as exc:
+            write_failure = exc
     elif previous.enable_write_support and not updated.enable_write_support:
         pending = _disable_write_support(request)
         if pending:
@@ -1036,6 +1045,8 @@ def _put_settings_locked(
                     raise
         if export_failure is not None:
             raise export_failure
+        if write_failure is not None:
+            raise write_failure
     finally:
         # After the live reloads, so the graceful shutdown never overlaps a graph rebuild.
         if listener_changed:
@@ -1049,13 +1060,6 @@ def _put_settings_locked(
         "applying": listener_changed,
         **write_warnings,
     }
-
-
-def _apply_log_level(previous: str, level: str) -> None:
-    """Set the root logger level at runtime; logged at the old level too so the audit line survives."""
-    log.info("Log level changing from %s to %s", previous, level)
-    logging.getLogger().setLevel(level)
-    log.info("Log level is now %s", level)
 
 
 def _check_listener(running: Settings, desired: Settings, body: dict[str, Any]) -> None:
@@ -1256,12 +1260,9 @@ def _defer_devices_rollback(
         return
 
     def _on_done(fut) -> None:
-        try:
-            exc = fut.exception()
-        except (
-            asyncio.CancelledError
-        ):  # the coroutine was cancelled: nothing to roll back
+        if fut.cancelled() or loop.is_closed():
             return
+        exc = fut.exception()
         if not isinstance(exc, _DEVICE_ROLLBACK_EXCEPTIONS):
             return
         log.error(
@@ -1312,12 +1313,9 @@ def _defer_write_support_reconcile(request: Request, generation: int) -> None:
         return
 
     def _on_done(fut) -> None:
-        try:
-            exc = fut.exception()
-        except (
-            asyncio.CancelledError
-        ):  # the coroutine was cancelled: nothing to roll back
+        if fut.cancelled() or loop.is_closed():
             return
+        exc = fut.exception()
         if exc is None:  # late success: keep the enabled state
             return
         log.error(
@@ -1374,6 +1372,28 @@ def _tsdb_view(runtime) -> dict:
         "export_enabled": export_enabled,
         "last_success_at": last_success_at,
         "healthy": healthy,
+        "buffer": {
+            "available": stats.export_buffer_available if stats else None,
+            "records": stats.export_buffer_records if stats and stats.export_buffer_available else None,
+            "bytes": stats.export_buffer_bytes if stats and stats.export_buffer_available else None,
+            "rejected_records": (
+                stats.export_buffer_rejected_records if stats and stats.export_buffer_available else None
+            ),
+            "rejected_bytes": stats.export_buffer_rejected_bytes if stats and stats.export_buffer_available else None,
+            "oldest_at": (
+                datetime.fromtimestamp(stats.export_buffer_oldest_unix, tz=UTC).isoformat()
+                if stats and stats.export_buffer_available and stats.export_buffer_oldest_unix is not None
+                else None
+            ),
+        },
+        "internal": {
+            "available": stats.internal_available if stats else None,
+            "series": stats.internal_series if stats and stats.internal_available else None,
+            "buffer_points": stats.internal_buffer_points if stats and stats.internal_available else None,
+            "chunks": stats.internal_chunks if stats and stats.internal_available else None,
+            "raw_floor_us": stats.internal_raw_floor_us if stats and stats.internal_available else None,
+            "retention_days": settings.internal_retention_days,
+        },
     }
 
 
@@ -1710,15 +1730,35 @@ def _apply_exposed_names(request: Request, before: list[str]) -> None:
     """
     runtime = request.app.state.runtime
     settings = request.app.state.admin_desired_settings
+    selected = _exposed_names(runtime, _store(request))
+
+    def restore_selection() -> None:
+        with _PARAMETERS_LOCK:
+            store = _store(request)
+            if _exposed_names(runtime, store) != selected:
+                return
+            store.put("exposed_names", before)
+            if runtime.exporter is not None:
+                runtime.exporter.set_exposed(before)
+
     with _RECONFIGURE_LOCK:
         try:
             _reconfigure_devices(request, settings, settings)
         except _ReconfigureFailed as exc:
             if exc.rollback:
-                with _PARAMETERS_LOCK:
-                    _store(request).put("exposed_names", before)
-                    if runtime.exporter is not None:
-                        runtime.exporter.set_exposed(before)
+                restore_selection()
+            elif exc.status_code == 504:
+                state = request.app.state
+                future = getattr(state, "live_transition", None)
+                loop = getattr(state, "loop", None)
+                if future is not None and loop is not None:
+                    def on_done(fut) -> None:
+                        if fut.cancelled() or loop.is_closed():
+                            return
+                        if isinstance(fut.exception(), _DEVICE_ROLLBACK_EXCEPTIONS):
+                            loop.run_in_executor(None, restore_selection)
+
+                    future.add_done_callback(on_done)
             raise
 
 
@@ -1833,7 +1873,10 @@ def get_dashboard_layout(request: Request) -> dict:
 def put_dashboard_layout(body: DashboardLayout, request: Request) -> dict:
     require_admin(request, mutation=True)
     _validate_dashboard_layout(body)
-    layout = body.model_dump(exclude_unset=True)
+    layout = body.model_dump()
+    for widget, model in zip(layout["widgets"], body.widgets, strict=True):
+        if "placed" not in model.model_fields_set:
+            widget.pop("placed")
     _store(request).replace_dashboard_layout(layout)
     return {"layout": layout}
 

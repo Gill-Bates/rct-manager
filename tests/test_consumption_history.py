@@ -2,6 +2,7 @@
 #
 # tests/test_consumption_history.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Local household-consumption historization: SQLite store, aggregation, and the sample sink."""
@@ -347,8 +348,9 @@ from zoneinfo import ZoneInfo
 from app.admin.consumption_backfill import (
     ConsumptionHistoryBackfillService,
     load_daily_consumption,
+    resolve_zone,
 )
-from app.errors import DeviceTimeout
+from app.core.errors import DeviceTimeout
 from app.gateway.history import DailyConsumptionReading
 from app.optimizer.consumption import rows_to_history
 from app.optimizer.daily import DailySource, local_day_bounds
@@ -437,6 +439,9 @@ def test_bootstrap_stores_up_to_sixty_real_days_and_no_quarter_hours(
     )
     stored = store.get_consumption_daily("main", "2000-01-01", "2100-01-01")
     assert len(stored) == 60 and {r["source"] for r in stored} == {"inverter_history"}
+    with store.connect() as db:
+        stamps = db.execute("SELECT DISTINCT fetched_at FROM consumption_daily_history WHERE device_id=?", ("main",))
+        assert {row[0] for row in stamps} == {_clock().now().isoformat()}
     assert (
         store.get_consumption_intervals("main") == []
         and store.get_consumption_meter_intervals("main", W0, W1) == []
@@ -468,6 +473,76 @@ def test_a_device_with_fewer_days_leaves_the_rest_unavailable_and_backfill_is_id
         for d in resolved.values()
         if d.source.value == "unavailable"
     )
+
+
+@pytest.mark.parametrize("outcome", ["wake", "deadline", "cancel"])
+def test_backfill_pause_joins_both_children_before_returning(outcome):
+    async def scenario():
+        started_sleep, started_wait, deadline = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        children, finished = [], []
+
+        async def track(started, wait):
+            children.append(asyncio.current_task())
+            started.set()
+            try:
+                await wait()
+            finally:
+                await asyncio.sleep(0)  # Cleanup takes a loop turn and must finish before _pause returns.
+                finished.append(started)
+
+        class Wake(asyncio.Event):
+            async def wait(self):
+                await track(started_wait, super().wait)
+
+        async def sleep(seconds):
+            await track(started_sleep, deadline.wait)
+
+        wake = Wake()
+        service = ConsumptionHistoryBackfillService(
+            object(),
+            object(),
+            type("Clock", (), {"sleep": staticmethod(sleep)})(),
+            lambda: "UTC",
+            list,
+            lambda _: False,
+            wake,
+        )
+        pause = asyncio.create_task(service._pause(60))
+        try:
+            await asyncio.wait_for(started_sleep.wait(), timeout=1)
+            await asyncio.wait_for(started_wait.wait(), timeout=1)
+            if outcome == "wake":
+                wake.set()
+            elif outcome == "deadline":
+                deadline.set()
+            else:
+                pause.cancel()
+            if outcome == "cancel":
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(pause, timeout=1)
+            else:
+                await asyncio.wait_for(pause, timeout=1)
+            assert len(finished) == 2
+            assert all(child.done() for child in children)
+            assert not wake.is_set()
+        finally:
+            pause.cancel()
+            await asyncio.gather(pause, *children, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_backfill_zone_resolution_falls_back_on_unreadable_zone_file(monkeypatch):
+    from app.admin import consumption_backfill
+
+    def zone(name):
+        if name == "Europe/Berlin":
+            raise PermissionError("zone file is unreadable")
+        return ZoneInfo(name)
+
+    assert resolve_zone("Europe/Berlin").key == "Europe/Berlin"
+    monkeypatch.setattr(consumption_backfill, "ZoneInfo", zone)
+    assert resolve_zone("Europe/Berlin").key == "UTC"
 
 
 def test_an_outage_gap_is_healed_per_day_and_sums_match(tmp_path: Path) -> None:
@@ -735,8 +810,9 @@ async def test_daily_backfill_always_starts_without_a_switch(tmp_path) -> None:
 
 
 def _day_history(points):
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         async def query_history_series(self, device_id, name, before):
@@ -790,8 +866,9 @@ def test_day_logger_uses_wall_clock_date_at_local_midnight_boundary() -> None:
     from datetime import date
     from zoneinfo import ZoneInfo
 
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         query_before = None
@@ -819,8 +896,9 @@ def test_day_logger_uses_wall_clock_date_at_local_midnight_boundary() -> None:
 
 
 def test_day_logger_discards_invalid_and_implausible_values() -> None:
+    from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+
     from app.gateway.rct_history import RctDailyConsumptionHistory
-    from app.protocol.timeseries import TimeSeriesPoint
 
     class _Gateway:
         async def query_history_series(self, device_id, name, before):

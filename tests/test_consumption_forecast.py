@@ -2,6 +2,7 @@
 #
 # tests/test_consumption_forecast.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The deterministic, median-based historical consumption forecaster and its data-quality rules."""
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.clock import is_aware
+from app.core.clock import is_aware
 from app.optimizer.consumption import (
     MIN_BUCKET_COVERAGE_SECONDS,
     MIN_PRIMARY_SAMPLES,

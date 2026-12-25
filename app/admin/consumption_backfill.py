@@ -2,6 +2,7 @@
 #
 # app/admin/consumption_backfill.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Daily consumption reconciliation from the inverter's own day history.
@@ -21,10 +22,10 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.admin.forecast_refresh import _store_thread
 from app.admin.store import AdminStore
-from app.clock import Clock
-from app.errors import DeviceApiError
+from app.admin.store_threads import store_thread
+from app.core.clock import Clock
+from app.core.errors import DeviceApiError
 from app.gateway.history import DailyConsumptionHistoryProvider
 from app.optimizer.consumption import rows_to_history
 from app.optimizer.daily import (
@@ -55,7 +56,7 @@ RETRY_INTERVAL = timedelta(hours=6)
 def resolve_zone(name: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError, OSError:
         return ZoneInfo("UTC")
 
 
@@ -137,6 +138,7 @@ class ConsumptionHistoryBackfillService:
             for task in (sleeper, waiter):
                 task.cancel()
             self._wake.clear()
+            await asyncio.gather(sleeper, waiter, return_exceptions=True)
 
     async def run_due_once(self) -> None:
         now = self._clock.now()
@@ -179,7 +181,7 @@ class ConsumptionHistoryBackfillService:
         now = self._clock.now()
         today = now.astimezone(zone).date()
         first, last = today - timedelta(days=WINDOW_DAYS), today - timedelta(days=1)
-        resolved = await _store_thread(
+        resolved = await store_thread(
             partial(
                 load_daily_consumption,
                 self._store,
@@ -219,18 +221,19 @@ class ConsumptionHistoryBackfillService:
             if oldest <= first or not (missing - found.keys()):
                 break
             before = local_day_bounds(oldest, zone)[0]
+        fetched_at = self._clock.now().astimezone(UTC).isoformat()
         rows = [
             {
                 "local_date": day.isoformat(),
                 "energy_wh": wh,
                 "source": SOURCE_INVERTER_HISTORY,
                 "timezone": zone_name,
-                "fetched_at": datetime.now(UTC).isoformat(),
+                "fetched_at": fetched_at,
             }
             for day, wh in sorted(found.items())
             if day in missing
         ]
-        await _store_thread(self._store.upsert_consumption_daily, device_id, rows)
+        await store_thread(self._store.upsert_consumption_daily, device_id, rows)
         log.info(
             "Inverter day history of %s: %d of %d missing day(s) stored",
             device_id,

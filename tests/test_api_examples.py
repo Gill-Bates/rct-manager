@@ -2,6 +2,7 @@
 #
 # tests/test_api_examples.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Example and edge-case tests of the HTTP layer (tasks 10.10, 10.11, 12.4)."""
@@ -10,8 +11,8 @@ import asyncio
 import json
 
 import pytest
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
 
-from app.catalog.registry import RegistryCatalog
 from app.gateway.base import DeviceState
 from app.scheduling.heartbeat import LivenessSource
 from app.scheduling.shutdown import ShutdownPhase, ShutdownPlan
@@ -247,6 +248,7 @@ async def test_documentation_when_enabled_declares_the_bearer_scheme() -> None:
     async with running_app(make_settings(docs_public=True)) as h:
         docs = await h.client.get("/docs")
         assert docs.status_code == 200
+        assert '<html lang="en">' in docs.text
         # The SwaggerUIBundle bootstrap is a same-origin static script, not inline, so the page's
         # default-src 'self' CSP has no inline <script> to block (P3-4). The parameters moved with
         # it into /docs-assets/docs-init.js.
@@ -254,6 +256,9 @@ async def test_documentation_when_enabled_declares_the_bearer_scheme() -> None:
         assert "/docs-assets/docs-init.js" in docs.text
         init = await h.client.get("/docs-assets/docs-init.js")
         assert init.status_code == 200
+        assert init.headers["x-content-type-options"] == "nosniff"
+        assert "default-src 'self'" in init.headers["content-security-policy"]
+        assert (await h.client.get("/docs-assets/.hidden.js")).status_code == 404
         assert (
             "tryItOutEnabled: true" in init.text and 'docExpansion: "list"' in init.text
         )
@@ -301,10 +306,10 @@ async def test_documentation_is_hidden_unless_enabled(bind_address: str) -> None
         "behind_reverse_proxy": True,
     }
     async with running_app(make_settings(**bind)) as h:
-        for path in ("/docs", "/openapi.json"):
+        for path in ("/docs", "/openapi.json", "/docs-assets/docs-init.js", "/docs-static/swagger-ui.css"):
             assert_problem(await h.client.get(path), 404, "docs_not_available")
     async with running_app(make_settings(docs_public=True, **bind)) as h:
-        for path in ("/docs", "/openapi.json"):
+        for path in ("/docs", "/openapi.json", "/docs-assets/docs-init.js", "/docs-static/swagger-ui.css"):
             assert (await h.client.get(path)).status_code == 200
 
 

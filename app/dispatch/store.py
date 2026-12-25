@@ -2,6 +2,7 @@
 #
 # app/dispatch/store.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Crash-durable encrypted SQLite store for dispatch intent (REQ-111..REQ-115)."""
@@ -23,7 +24,7 @@ from app.dispatch.capabilities import CapabilityRecord
 from app.dispatch.models import DeviceLimits, DispatchRecord, DispatchRecordCorrupt
 from app.dispatch.soc_policy import SocTargetMode, SocTargetPolicy
 from app.energy.models import EnergyMode, ModeRecord
-from app.sqlite_safety import open_hardened_sqlite
+from app.utilities.sqlite_safety import open_hardened_sqlite
 
 log = logging.getLogger(__name__)
 

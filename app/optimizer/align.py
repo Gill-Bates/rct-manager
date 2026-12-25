@@ -2,6 +2,7 @@
 #
 # app/optimizer/align.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Pure, DST-safe resampling of planning inputs onto a common 15-minute UTC grid.

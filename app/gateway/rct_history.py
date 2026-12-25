@@ -2,9 +2,11 @@
 #
 # app/gateway/rct_history.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
-"""RCT implementation of the daily-consumption history port (logger.day_eload_log_ts).
+"""RCT side of the history: the daily-consumption history port (logger.day_eload_log_ts) and the
+commissioning-date proxy.
 
 Hardware samples confirm Wh and show that day-entry timestamps and query boundaries encode
 local wall-clock dates as UTC-labelled values.
@@ -16,15 +18,24 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from gillbates_rct_history import (
+    LoggerPoint,
+    LoggerQueryError,
+    LoggerSeries,
+    LoggerTimeoutError,
+    family_of,
+    resolve_day_points,
+    walk_back,
+    wire_label,
+)
+
+from app.core.errors import DeviceTimeout, ProtocolError, UnknownMetric
 from app.gateway.history import DailyConsumptionReading
 from app.gateway.rct import RctGateway
 
 DAY_LOAD_LOG_METRIC = "logger_day_eload_log_ts"
 # Plausibility ceiling for one household day; anything above is a corrupt entry, not consumption.
 MAX_PLAUSIBLE_DAY_WH = 1_000_000.0
-# Repeated points of one day differing less than this are logger refinement jitter, not a conflict.
-DAY_CONFLICT_ABS_WH = 5.0
-DAY_CONFLICT_REL = 0.005
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +56,7 @@ class RctDailyConsumptionHistory:
         except (ZoneInfoNotFoundError, ValueError):
             zone = ZoneInfo("UTC")
         # The device interprets the query epoch as local clock fields, as confirmed by A/B reads.
-        wire_before = before.astimezone(zone).replace(tzinfo=UTC)
+        wire_before = wire_label(before, zone)
         points = await self._gateway.query_history_series(
             device_id, DAY_LOAD_LOG_METRIC, wire_before
         )
@@ -74,16 +85,15 @@ class RctDailyConsumptionHistory:
         by under 1 Wh (late-arriving samples refine the closed day), so the largest, most complete
         total wins. Only a spread beyond the tolerance is a real conflict and is warned about.
         """
-        best = max(found)
-        spread = best - min(found)
-        if spread <= max(DAY_CONFLICT_ABS_WH, DAY_CONFLICT_REL * best):
+        resolved = resolve_day_points(found)
+        if not resolved.conflicting:
             if len(found) > 1:
                 log.debug(
                     "Inverter day history of %s: %d refinement points for %s (spread %.2f Wh)",
                     device_id,
                     len(found),
                     day,
-                    spread,
+                    resolved.spread,
                 )
         elif (device_id, day) not in self._warned_dates:
             self._warned_dates.add((device_id, day))
@@ -93,9 +103,9 @@ class RctDailyConsumptionHistory:
                 device_id,
                 day,
                 min(found),
-                best,
+                resolved.value,
             )
-        return best
+        return resolved.value
 
 
 YEAR_ENERGY_LOG_METRIC = "logger_year_eac_log_ts"
@@ -106,12 +116,33 @@ MIN_PLAUSIBLE_COMMISSIONING = datetime.combine(MIN_COMMISSIONING_DATE, time.min,
 MAX_COMMISSIONING_PAGES = 24  # hard cap per logger, whatever the device answers
 
 
+class _CommissioningTransport:
+    def __init__(
+        self,
+        gateway: RctGateway,
+        device_id: str,
+        pause: Callable[[float], Awaitable[object]],
+        pause_seconds: float,
+    ) -> None:
+        self._gateway = gateway
+        self._device_id = device_id
+        self._pause = pause
+        self._pause_seconds = pause_seconds
+        self._queried = False
+
+    async def query_logger(self, series: LoggerSeries, before: datetime) -> Sequence[LoggerPoint]:
+        if self._queried:
+            await self._pause(self._pause_seconds)
+        self._queried = True
+        return await self._gateway.query_history_series(self._device_id, series.name, before)
+
+
 class RctCommissioningHistory:
     """Earliest logged AC energy of the inverter, as a proxy for its commissioning date.
 
     UNVERIFIED without hardware: that logger_year_eac_log_ts / logger_month_eac_log_ts hold the
     inverter's AC energy per year / month, that a query "before T" returns the entries preceding T,
-    that paging backward ends with an empty or not-older reply, and whether an entry timestamp marks
+    that paging backward ends with an empty reply, and whether an entry timestamp marks
     the start or the end of its period. The earliest non-zero entry can therefore be off by up to a
     period, and it is no more than the start of the retained log when the device has dropped older
     data. An operator-entered date always overrides it.
@@ -144,32 +175,26 @@ class RctCommissioningHistory:
     async def _earliest_in(
         self, device_id: str, metric: str, now: datetime
     ) -> datetime | None:
-        before = now
+        entry = next((entry for entry in self._gateway.objects() if entry.name == metric), None)
+        if entry is None:
+            raise UnknownMetric(name=metric)
+        series = LoggerSeries(entry.name, entry.object_id, family_of(entry.name))
+        transport = _CommissioningTransport(self._gateway, device_id, self._pause, self._pause_seconds)
         earliest: datetime | None = None
-        for page in range(MAX_COMMISSIONING_PAGES):
-            if page:
-                await self._pause(self._pause_seconds)
-            points = await self._gateway.query_history_series(device_id, metric, before)
-            older = [
-                point
-                for point in points
-                if point.timestamp < before and math.isfinite(point.value)
-            ]
-            if not older:
-                break  # nothing older than the last page: the log is exhausted
-            for point in older:
-                if point.value > 0 and point.timestamp >= MIN_PLAUSIBLE_COMMISSIONING:
-                    earliest = (
-                        point.timestamp
-                        if earliest is None
-                        else min(earliest, point.timestamp)
-                    )
-            before = min(point.timestamp for point in older)
-        else:
-            log.warning(
-                "Inverter %s: %s still had older entries after %d pages",
-                device_id,
-                metric,
-                MAX_COMMISSIONING_PAGES,
-            )
-        return earliest
+        try:
+            async for page in walk_back(transport, series, before=now, max_pages=MAX_COMMISSIONING_PAGES):
+                for point in page.points:
+                    if (
+                        math.isfinite(point.value)
+                        and point.value > 0
+                        and point.timestamp >= MIN_PLAUSIBLE_COMMISSIONING
+                    ):
+                        earliest = point.timestamp if earliest is None else min(earliest, point.timestamp)
+                if page.end is not None:
+                    return earliest
+        except LoggerTimeoutError as exc:
+            raise DeviceTimeout(name=metric) from exc
+        except LoggerQueryError as exc:
+            raise ProtocolError(name=metric) from exc
+        # A bounded walk without an end signal cannot establish the first retained entry.
+        raise ProtocolError(name=metric, reason="commissioning_history_incomplete")

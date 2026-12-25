@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Model-layer safety invariants (fail-closed persistence, finite values, state consistency) and RCT sign conventions."""

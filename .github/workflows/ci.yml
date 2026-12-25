@@ -1,12 +1,11 @@
 # .github/workflows/ci.yml
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
 #
-# The PR gate: calls gate.yml (ruff, pytest, workflow lint, shellcheck,
+# The PR gate: calls gate.yml (gillbates wheels, ruff, pytest, workflow lint, shellcheck,
 # Dockerfile check, manifest invariants) for every push and pull request. release.yml calls the
 # same reusable workflow before a tag is allowed to publish, so both run
 # identical checks against identical code - see gate.yml for why that matters.
-# Related: docs-build.yml (documentation), security.yml (weekly rescan of the
-# published image). docker/build.sh stays the manual
+# Related: docs-build.yml (documentation). docker/build.sh stays the manual
 # local-build path.
 
 name: CI
@@ -34,3 +33,84 @@ jobs:
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
+    secrets:
+      # Read access to the private gillbates-* git dependencies; pull requests from forks have none.
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+
+  # Advisory browser suite, deliberately outside gate.yml so that it never blocks a release.
+  # It runs after the gate because it installs the wheels the gate built in this run.
+  browser:
+    name: Browser E2E (${{ matrix.group }})
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: admin
+            grep: '@(energy|assistant|plan-chart|spot-weather|tsdb|tsdb-console|prometheus|parameters|inverters|settings|tokens|auth|cache)\b'
+          - group: ui
+            grep: '@(dashboard|layout|mobile|resize|ios-audit|css-ios|contrast|a11y|gridstack|polling|resilience|restart|shell|rate-limit)\b'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+
+      - name: Download wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-amd64
+          path: ${{ runner.temp }}/wheel-artifact
+
+      - name: Install dependencies
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/wheel-artifact
+        run: |
+          set -euo pipefail
+          uv export --frozen --extra dev --no-emit-project --no-annotate --no-header \
+            | { grep -v '^gillbates-' || true; } > "$RUNNER_TEMP/requirements-ci.txt"
+          python tools/private_wheels.py --lock uv.lock verify "$ARTIFACT_DIR" > "$RUNNER_TEMP/private-wheels.txt"
+          mapfile -t private_wheels < "$RUNNER_TEMP/private-wheels.txt"
+          pip install --require-hashes --only-binary :all: --no-deps -r "$RUNNER_TEMP/requirements-ci.txt"
+          pip install --no-deps "${private_wheels[@]}"
+          pip check
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium webkit
+
+      - name: Playwright
+        env:
+          GREP: ${{ matrix.grep }}
+          RCT_E2E_BROWSERS: chromium,webkit
+          RCT_E2E_SCHEMES: light,dark
+          RCT_E2E_OUTPUT: ${{ runner.temp }}/e2e-output
+          RCT_E2E_JUNIT: ${{ runner.temp }}/e2e-output/junit.xml
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)" npx playwright test --config tests/e2e/playwright.config.mjs --grep "$GREP"
+
+      - name: Upload report and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-${{ matrix.group }}
+          path: ${{ runner.temp }}/e2e-output/
+          retention-days: 7
+          if-no-files-found: warn

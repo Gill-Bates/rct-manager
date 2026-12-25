@@ -2,6 +2,7 @@
 #
 # app/api/routers/metrics.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """``GET /metrics`` in the Prometheus text format; a projection that never touches a device (Requirement 20)."""
@@ -14,7 +15,7 @@ from fastapi.responses import PlainTextResponse
 
 from app.api.problems import ErrorCode, problem_responses
 from app.api.runtime import RuntimeDep
-from app.errors import AuthenticationError
+from app.core.errors import AuthenticationError
 from app.observability.exporter import CONTENT_TYPE
 from app.security.dependencies import Context, source_address
 
@@ -39,7 +40,7 @@ async def scrape(request: Request, runtime: RuntimeDep, ctx: Context) -> PlainTe
     """Export service, transport and device metrics in Prometheus text format.
 
     Scraping performs no device reads. Device values are exported only for numeric,
-    preselected registry entries with a retained, non-expired cache value. Text values
+    selected registry entries with a retained, non-expired cache value. Text values
     are omitted. Values in the cache grace period include a metric age series.
 
     Registry units determine metric name suffixes, for example W becomes `_watts`

@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-chart-axis.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Shared category axis of the Spot Market and Weather day charts. A slot is identified by its

@@ -2,6 +2,7 @@
 #
 # tests/test_battery_commissioning.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Commissioning date derived from the inverter energy loggers, persisted per inverter serial."""
@@ -13,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gillbates_rct_history import LoggerRejectedError, LoggerTimeoutError
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
 
 from app.admin import store_threads
 from app.admin.battery_commissioning import (
@@ -22,13 +25,13 @@ from app.admin.battery_commissioning import (
 )
 from app.admin.store import AdminStore
 from app.admin.store_threads import drain_store_threads
-from app.errors import DeviceApiError
+from app.core.errors import DeviceApiError, DeviceTimeout, ProtocolError
 from app.gateway.rct_history import (
+    MAX_COMMISSIONING_PAGES,
     MONTH_ENERGY_LOG_METRIC,
     YEAR_ENERGY_LOG_METRIC,
     RctCommissioningHistory,
 )
-from app.protocol.timeseries import TimeSeriesPoint
 
 NOW = datetime(2026, 10, 16, 12, tzinfo=UTC)
 
@@ -47,6 +50,12 @@ class _Gateway:
         fail: set[str] | None = None,
     ) -> None:
         self.logs, self.page, self.fail, self.queries = logs, page, fail or set(), []
+
+    def objects(self):
+        return [
+            SimpleNamespace(name=YEAR_ENERGY_LOG_METRIC, object_id=0x11),
+            SimpleNamespace(name=MONTH_ENERGY_LOG_METRIC, object_id=0x22),
+        ]
 
     async def query_history_series(self, device_id, name, before):
         self.queries.append((name, before))
@@ -116,17 +125,32 @@ def test_month_log_wins_when_it_reaches_further_back_and_implausible_dates_are_i
 def test_empty_or_all_zero_logs_give_none() -> None:
     assert _earliest(_Gateway({})) is None
     assert _earliest(_Gateway({YEAR_ENERGY_LOG_METRIC: [_p(2021, 1, 0.0)]})) is None
+    assert _earliest(_Gateway({YEAR_ENERGY_LOG_METRIC: [_p(2021, 1, -5.0), _p(2022, 1, float("nan"))]})) is None
 
 
-def test_a_failing_logger_raises_instead_of_returning_a_partial_date() -> None:
-    gateway = _Gateway(
-        {YEAR_ENERGY_LOG_METRIC: [_p(2022, 1, 5.0)]}, fail={MONTH_ENERGY_LOG_METRIC}
-    )
-    try:
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (DeviceApiError("device_unreachable"), "device_unreachable"),
+        (DeviceTimeout(), "device_timeout"),
+        (ProtocolError(), "protocol_error"),
+        (LoggerTimeoutError("timeout"), "device_timeout"),
+        (LoggerRejectedError("rejected"), "protocol_error"),
+    ],
+)
+def test_a_failing_logger_raises_instead_of_returning_a_partial_date(failure, code) -> None:
+    class FailingGateway(_Gateway):
+        async def query_history_series(self, device_id, name, before):
+            if name == MONTH_ENERGY_LOG_METRIC:
+                raise failure
+            return await super().query_history_series(device_id, name, before)
+
+    gateway = FailingGateway({YEAR_ENERGY_LOG_METRIC: [_p(2022, 1, 5.0)]})
+    with pytest.raises(DeviceApiError) as caught:
         _earliest(gateway)
-    except DeviceApiError:
-        return
-    raise AssertionError("expected DeviceApiError")
+    assert caught.value.code == code
+    if isinstance(failure, DeviceApiError):
+        assert caught.value is failure
 
 
 class _Clock:
@@ -171,6 +195,59 @@ def test_service_persists_the_derived_date_once_per_serial(tmp_path: Path) -> No
         "2021-05-01T00:00:00+00:00",
     )
     store.close()
+
+
+def test_repeated_logger_page_does_not_persist_a_partial_commissioning_date(tmp_path: Path, caplog) -> None:
+    class RepeatingGateway(_Gateway):
+        repeating = True
+
+        async def query_history_series(self, device_id, name, before):
+            if not self.repeating:
+                return await super().query_history_series(device_id, name, before)
+            self.queries.append((name, before))
+            return tuple(self.logs.get(name, []))
+
+    gateway = RepeatingGateway({YEAR_ENERGY_LOG_METRIC: [_p(2022, 1, 5.0)]})
+    with pytest.raises(DeviceApiError, match="protocol_error"):
+        _earliest(gateway)
+    service, store, clock = _service(tmp_path, RctCommissioningHistory(gateway, _no_pause))
+    try:
+        with caplog.at_level("INFO"):
+            asyncio.run(service.run_due_once())
+        assert store.get_inverter_commissioning("SN-A") is None
+        assert "protocol_error" in caplog.text
+        gateway.logs.clear()
+        gateway.logs[MONTH_ENERGY_LOG_METRIC] = [_p(2021, 1, 5.0)]
+        gateway.repeating = False
+        clock.at += BACKOFF_BASE
+        asyncio.run(service.run_due_once())
+        assert store.get_inverter_commissioning("SN-A")["commissioned_at"] == "2021-01-01T00:00:00+00:00"
+    finally:
+        store.close()
+
+
+def test_page_budget_without_exhaustion_does_not_persist_a_partial_commissioning_date(tmp_path: Path) -> None:
+    gateway = _Gateway(
+        {YEAR_ENERGY_LOG_METRIC: [TimeSeriesPoint(NOW - timedelta(days=n + 1), 5.0) for n in range(25)]},
+        page=1,
+    )
+    with pytest.raises(DeviceApiError, match="protocol_error") as caught:
+        _earliest(gateway)
+    assert caught.value.context["reason"] == "commissioning_history_incomplete"
+    assert len(gateway.queries) == MAX_COMMISSIONING_PAGES
+    service, store, _ = _service(tmp_path, RctCommissioningHistory(gateway, _no_pause))
+    try:
+        asyncio.run(service.run_due_once())
+        assert store.get_inverter_commissioning("SN-A") is None
+    finally:
+        store.close()
+
+
+def test_exhaustion_on_last_budgeted_page_returns_the_earliest_valid_date() -> None:
+    points = [TimeSeriesPoint(NOW - timedelta(days=n + 1), 5.0) for n in range(MAX_COMMISSIONING_PAGES - 1)]
+    gateway = _Gateway({YEAR_ENERGY_LOG_METRIC: points}, page=1)
+    assert _earliest(gateway) == points[-1].timestamp
+    assert len([name for name, _ in gateway.queries if name == YEAR_ENERGY_LOG_METRIC]) == MAX_COMMISSIONING_PAGES
 
 
 def test_service_retries_failures_with_backoff_and_empty_logs_much_later(

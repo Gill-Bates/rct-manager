@@ -2,6 +2,7 @@
 #
 # app/api/server.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Uvicorn runner that drives the application shutdown before the HTTP listener closes (Requirement 27.7)."""
@@ -20,7 +21,7 @@ from app.api.restart import container_ip as _container_ip
 from app.api.restart import in_container as _in_container
 from app.api.restart import reexec as _reexec
 from app.api.runtime import Runtime
-from app.config import Settings, url_host
+from app.core.config import Settings, url_host
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ class GracefulServer(uvicorn.Server):
         # Keep a reference: the loop holds tasks weakly and could drop the drain mid-flight.
         if self._runtime.shutdown is not None:
             self._drain = asyncio.get_running_loop().create_task(self._run_drain())
+        else:
+            self._drained = True
+            self.should_exit = True
 
     async def _run_drain(self) -> int:
         try:
@@ -105,11 +109,8 @@ def _banner_host(settings: Settings) -> str:
     falls back to the bind address.
     """
     try:
-        bind_is_wildcard_or_loopback = ipaddress.ip_address(
-            str(settings.bind_address)
-        ).is_loopback or (
-            ipaddress.ip_address(str(settings.bind_address)).is_unspecified
-        )
+        address = settings.bind_address
+        bind_is_wildcard_or_loopback = address.is_loopback or address.is_unspecified
         if _in_container() and bind_is_wildcard_or_loopback:
             detected = _container_ip()
             if detected:

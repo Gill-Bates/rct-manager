@@ -2,6 +2,7 @@
 #
 # app/gateway/characterization_readings.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """RCT adapter for the read-only Charge Characterization port.

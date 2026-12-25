@@ -2,14 +2,16 @@
 #
 # app/admin/consumption.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Household-consumption historization: a light sample sink plus a loop-owned SQLite drain.
 
 The sink implements the gateway's :class:`~app.gateway.sample_sink.MetricSampleSink` port. It runs
-inside the frame-receiver path, so it does only very light work: filter for ``household_load_power``
-and append ``(device, instant, watts)`` to a BOUNDED buffer. A non-finite or negative value is
-kept as a NaN gap marker so the aggregator never integrates across a known-bad measurement.
+inside the frame-receiver path, so it does only very light work: buffer ``household_load_power``
+and the load-energy counters in ``COUNTER_METRICS``. A non-finite or negative power value is
+kept as a NaN gap marker so the aggregator never integrates across a known-bad measurement;
+invalid counter readings are discarded.
 No SQLite write and no blocking I/O happen there; an observer failure can never damage the gateway
 connection or stop the cache update (the gateway isolates the call anyway).
 
@@ -34,15 +36,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from gillbates_rct_protocol.values import ScalarValue
+
 from app.admin.consumption_backfill import WINDOW_DAYS, resolve_zone
-from app.admin.forecast_refresh import _store_thread
 from app.admin.store import AdminStore
-from app.clock import Clock
+from app.admin.store_threads import store_thread
+from app.core.clock import Clock
 from app.optimizer.adapters import StoredConsumptionForecastProvider
 from app.optimizer.adaptive import METHOD_ADAPTIVE, METHOD_MEDIAN
 from app.optimizer.consumption import PowerSample, aggregate_samples, buckets_to_rows, floor_to_bucket
 from app.optimizer.meter import COUNTER_METRICS, DAY_COUNTER, TOTAL_COUNTER, MeterStats, attribute_counter, meter_rows
-from app.protocol.values import ScalarValue
 
 log = logging.getLogger(__name__)
 
@@ -85,10 +88,10 @@ def _finite_watts(value: ScalarValue) -> float | None:
 
 
 class ConsumptionSampleSink:
-    """A :class:`MetricSampleSink` that buffers household-load samples for the drain.
+    """A :class:`MetricSampleSink` that buffers household power and load-energy counters for the drain.
 
-    Only ``household_load_power`` is kept; every other metric is ignored. The buffer is a bounded
-    deque: ``sample`` is O(1) and never blocks. The drain is the only reader.
+    Only ``household_load_power`` and ``COUNTER_METRICS`` are kept; every other metric is ignored.
+    Both deques are bounded: ``sample`` is O(1) and never blocks. The drain is the only reader.
     """
 
     def __init__(self, *, max_buffered: int = MAX_BUFFERED_SAMPLES) -> None:
@@ -326,7 +329,7 @@ class ConsumptionHistorian:
         """Restore the newest persisted counter readings once, so a stop is bridged after a restart."""
         if device_id in self._anchor_loaded:
             return
-        stored = await _store_thread(self._store.get_consumption_counter_state, device_id)
+        stored = await store_thread(self._store.get_consumption_counter_state, device_id)
         anchors = self._anchors.setdefault(device_id, {})
         for metric, (measured_at, value) in stored.items():
             anchors.setdefault(metric, (datetime.fromisoformat(measured_at), float(value)))
@@ -340,7 +343,7 @@ class ConsumptionHistorian:
         while queue:
             batch = queue[0]
             try:
-                await _store_thread(
+                await store_thread(
                     self._store.upsert_consumption_intervals,
                     device_id, batch.power_rows, batch.batch_id, batch.meter_rows, batch.readings, batch.state,
                 )
@@ -356,7 +359,7 @@ class ConsumptionHistorian:
         if now.astimezone(ZoneInfo(zone)).hour < FORECAST_ISSUE_HOUR:
             return
         for device_id in sorted(set(self._carryover) | set(self._anchors)):
-            await _store_thread(self._record_forecasts_sync, device_id, now, zone)
+            await store_thread(self._record_forecasts_sync, device_id, now, zone)
 
     def _record_forecasts_sync(self, device_id: str, now: datetime, zone: str) -> None:
         provider = StoredConsumptionForecastProvider(self._store, device_id=device_id, timezone=zone)
@@ -388,7 +391,7 @@ class ConsumptionHistorian:
             return
         self._last_prune_monotonic = now_monotonic
         cutoff = (self._clock.now().astimezone(UTC) - RETENTION).isoformat()
-        await _store_thread(self._store.prune_consumption_intervals, cutoff)
+        await store_thread(self._store.prune_consumption_intervals, cutoff)
         # Day totals are keyed by local date and kept for the same 60-day window.
         local_today = self._clock.now().astimezone(resolve_zone(self._timezone())).date()
-        await _store_thread(self._store.prune_consumption_daily, (local_today - timedelta(days=WINDOW_DAYS)).isoformat())
+        await store_thread(self._store.prune_consumption_daily, (local_today - timedelta(days=WINDOW_DAYS)).isoformat())

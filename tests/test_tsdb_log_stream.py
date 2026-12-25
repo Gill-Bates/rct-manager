@@ -2,6 +2,7 @@
 #
 # tests/test_tsdb_log_stream.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The TSDB log tail: the Event Hub, the ``tsdb.log`` logging producer and the SSE endpoint.
@@ -21,7 +22,7 @@ import httpx
 import pytest
 
 from app.api.app_factory import create_app
-from app.config import Settings
+from app.core.config import Settings
 from app.observability.event_hub import BacklogPolicy, DropPolicy, EventHub
 from app.observability.log_stream import (
     TSDB_LOG_EVENT,
@@ -88,11 +89,15 @@ def test_is_tsdb_logger_matches_by_prefix():
     assert is_tsdb_logger("app.export.pusher")
     assert is_tsdb_logger("app.export.questdb_admin")
     assert is_tsdb_logger("app.api.app_factory")
+    assert is_tsdb_logger("gillbates_questdb_client.retention")
+    assert is_tsdb_logger("gillbates_tsdb_sqlite.store")
     # Not a child, just a shared leading substring: must NOT match.
     assert not is_tsdb_logger("app.exporter")
     assert not is_tsdb_logger("app.api.app_factory_helper")
     assert not is_tsdb_logger("app.transport.receiver")
     assert not is_tsdb_logger("app.admin.api")
+    assert not is_tsdb_logger("gillbates_tsdb_sqlite_helper")
+    assert not is_tsdb_logger("gillbates_questdb_client.client")
 
 
 def _record(logger_name: str, message: str) -> logging.LogRecord:

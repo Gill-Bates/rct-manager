@@ -1,5 +1,6 @@
 **/.env*
 **/settings.env
+**/compose-dev.yml
 
 # Repository and local tooling state
 .git/
@@ -11,7 +12,6 @@
 **/.codex/
 **/.kiro/
 **/.worktrees/
-**/uv.lock
 **/.venv/
 **/venv/
 **/.hypothesis/
@@ -22,6 +22,7 @@
 **/*.egg-info/
 **/data/
 **/*.zip
+**/node_modules/
 
 # Not needed by the runtime image
 docs/
@@ -29,7 +30,12 @@ tests/
 docker/
 !docker/entrypoint.sh
 .github/
+tools/
+!tools/private_wheels.py
+package.json
+package-lock.json
 site/
 **/build/
 **/dist/
 **/*.pdf
+**/node_modules/

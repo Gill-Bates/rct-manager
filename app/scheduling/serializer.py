@@ -2,6 +2,7 @@
 #
 # app/scheduling/serializer.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Access serializer: one worker task and a bounded FIFO queue per transport endpoint."""
@@ -13,8 +14,8 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from app.config import DeviceKey
-from app.errors import BudgetExhausted, DeviceApiError, QueueFullError, QueueTimeout
+from app.core.config import DeviceKey
+from app.core.errors import BudgetExhausted, DeviceApiError, QueueFullError, QueueTimeout
 from app.scheduling.budget import BudgetHandle, WorkBudget
 from app.transport.endpoint import TransportEndpoint
 from app.transport.types import (

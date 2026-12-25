@@ -2,6 +2,7 @@
 #
 # tests/test_weather.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Open-Meteo solar-forecast provider, configuration and last-known-good cache.
@@ -24,7 +25,7 @@ from urllib.request import Request
 
 import pytest
 
-from app.net import MAX_RETRY_AFTER_SECONDS, retry_after_seconds
+from app.utilities.net import MAX_RETRY_AFTER_SECONDS, retry_after_seconds
 from app.weather import models, open_meteo
 from app.weather.base import WeatherConnectionError, WeatherResponseError
 from app.weather.http_json import MAX_ATTEMPTS, REQUEST_TIMEOUT_SECONDS
@@ -313,7 +314,7 @@ def _redirect(source_url: str, target_url: str):
 
 
 def test_a_same_origin_redirect_is_allowed():
-    # The handler is now shared via app.net; the provider must still follow a same-origin relocation.
+    # The handler is shared via app.utilities.net; the provider must still follow a same-origin relocation.
     new_request = _redirect(
         "https://api.open-meteo.com/v1/forecast",
         "https://api.open-meteo.com/v1/forecast/alt",
@@ -489,36 +490,49 @@ def test_a_timeout_is_a_weather_connection_error(monkeypatch):
         OpenMeteoProvider().fetch(_config(), NOW, timedelta(hours=1))
 
 
-def test_a_4xx_is_a_response_error(monkeypatch):
-    _patch_opener(monkeypatch, error=HTTPError("u", 400, "bad request", {}, None))
-    with pytest.raises(WeatherResponseError):
+@pytest.mark.parametrize("code", [400, 404])
+def test_a_4xx_is_a_response_error(monkeypatch, code):
+    body = io.BytesIO(b"unread error body")
+    error = HTTPError("u", code, "bad request", {}, body)
+    _patch_opener(monkeypatch, error=error)
+    with pytest.raises(WeatherResponseError, match=f"returned HTTP {code}") as raised:
         OpenMeteoProvider().fetch(_config(), NOW, timedelta(hours=1))
+    assert body.closed
+    assert raised.value.__cause__ is error
 
 
 def test_a_429_is_retried_then_succeeds(monkeypatch):
     slept = []
+    body = io.BytesIO(b"unread rate limit body")
+
+    def sleep(delay):
+        assert body.closed
+        slept.append(delay)
+
     _patch_opener(
         monkeypatch,
         payload=_payload(_labels(2), [100, 200]),
-        errors=[HTTPError("u", 429, "slow down", {"Retry-After": "2"}, None)],
+        errors=[HTTPError("u", 429, "slow down", {"Retry-After": "2"}, body)],
     )
-    forecast = OpenMeteoProvider(sleep=slept.append).fetch(
-        _config(), NOW, timedelta(hours=1)
-    )
+    forecast = OpenMeteoProvider(sleep=sleep).fetch(_config(), NOW, timedelta(hours=1))
     assert len(forecast.intervals) == 2
     assert slept == [2.0]
 
 
 def test_a_5xx_is_retried(monkeypatch):
     slept = []
+    body = io.BytesIO(b"unread server error body")
+
+    def sleep(delay):
+        assert body.closed
+        slept.append(delay)
+
     _patch_opener(
         monkeypatch,
         payload=_payload(_labels(1), [100]),
-        errors=[HTTPError("u", 503, "unavailable", {}, None)],
+        errors=[HTTPError("u", 503, "unavailable", {}, body)],
     )
-    forecast = OpenMeteoProvider(sleep=slept.append).fetch(
-        _config(), NOW, timedelta(hours=1)
-    )
+    forecast = OpenMeteoProvider(sleep=sleep).fetch(_config(), NOW, timedelta(hours=1))
     assert len(forecast.intervals) == 1
     assert slept == [1.0]  # no Retry-After -> one second fallback
 
@@ -535,12 +549,29 @@ def test_an_over_long_retry_after_is_clamped(monkeypatch):
 
 
 def test_an_exhausted_retry_budget_is_a_connection_error(monkeypatch):
-    errors = [HTTPError("u", 429, "slow", {}, None) for _ in range(MAX_ATTEMPTS)]
-    _patch_opener(monkeypatch, errors=errors)
-    with pytest.raises(WeatherConnectionError):
-        OpenMeteoProvider(sleep=lambda _s: None).fetch(
-            _config(), NOW, timedelta(hours=1)
-        )
+    bodies = [io.BytesIO(b"unread error body") for _ in range(MAX_ATTEMPTS)]
+    errors = [HTTPError("u", 429, "slow", {}, body) for body in bodies]
+    calls = 0
+    slept = []
+
+    def fake_open(request, timeout=None):
+        nonlocal calls
+        assert all(body.closed for body in bodies[:calls])
+        error = errors[calls]
+        calls += 1
+        raise error
+
+    def sleep(delay):
+        assert bodies[calls - 1].closed
+        slept.append(delay)
+
+    monkeypatch.setattr(open_meteo._OPENER, "open", fake_open)
+    with pytest.raises(WeatherConnectionError, match=f"after {MAX_ATTEMPTS} attempts") as raised:
+        OpenMeteoProvider(sleep=sleep).fetch(_config(), NOW, timedelta(hours=1))
+    assert calls == MAX_ATTEMPTS
+    assert len(slept) == MAX_ATTEMPTS - 1
+    assert all(body.closed for body in bodies)
+    assert raised.value.__cause__ is errors[-1]
 
 
 # Cache

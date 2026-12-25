@@ -1,17 +1,103 @@
 /* Custom styles for the rct-manager documentation */
 
+/* Brand colours follow the admin GUI (app/admin/static/css/admin.css). */
 :root {
-    --rct-primary: #4f46e5;
-    --rct-accent: #3b82f6;
+    --rct-brand: #88171a;
+    --rct-brand-hover: #6f1215;
+    --rct-shadow: 0 18px 42px rgba(21, 34, 46, 0.1);
 }
 
-/* Dark scheme: deeper backgrounds that match the admin GUI. */
+[data-md-color-scheme] {
+    --md-primary-fg-color: var(--rct-brand);
+    --md-primary-fg-color--light: #a92a2e;
+    --md-primary-fg-color--dark: var(--rct-brand-hover);
+    --md-primary-bg-color: #fff;
+    --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+    --md-accent-fg-color: #a92a2e;
+    --md-typeset-a-color: var(--rct-brand);
+}
+
 [data-md-color-scheme="slate"] {
-    --md-default-bg-color: #0f172a;
-    --md-default-bg-color--light: #1e293b;
-    --md-code-bg-color: #1e293b;
-    --md-footer-bg-color: #0b1120;
-    --md-footer-bg-color--dark: #080d19;
+    --rct-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
+    --md-accent-fg-color: #f2878a;
+    --md-typeset-a-color: #f1a0a3;
+    --md-default-bg-color: #212529;
+    --md-default-bg-color--light: #2b3035;
+    --md-code-bg-color: #2b3035;
+    --md-footer-bg-color: #171a20;
+    --md-footer-bg-color--dark: #111318;
+}
+
+body {
+    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+.md-header,
+.md-tabs {
+    background: linear-gradient(110deg, var(--rct-brand), var(--rct-brand-hover));
+}
+
+.md-main__inner {
+    padding-bottom: 2rem;
+}
+
+[data-md-color-scheme="default"] {
+    --rct-page: #f3f4f6;
+}
+
+[data-md-color-scheme="slate"] {
+    --rct-page: #171a20;
+}
+
+.md-main,
+.md-sidebar--secondary .md-nav__title {
+    background: var(--rct-page);
+}
+
+.md-content__inner {
+    background: var(--md-default-bg-color);
+    border: 1px solid var(--md-default-fg-color--lightest);
+    border-radius: 1.25rem;
+    box-shadow: var(--rct-shadow);
+    margin-top: 1.25rem;
+    padding: clamp(1.3rem, 3vw, 2.4rem);
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+    color: inherit;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.md-typeset .hero {
+    padding: 0 0 0.75rem;
+    text-align: center;
+}
+
+.md-typeset .hero img {
+    width: 100%;
+    height: auto;
+    max-width: min(100%, 20rem);
+}
+
+.md-typeset .hero__tagline {
+    color: var(--md-default-fg-color--light);
+    font-size: 1.08rem;
+    margin: 0.75rem auto 1rem;
+    max-width: 46rem;
+}
+
+.md-typeset h1.hero-title {
+    clip-path: inset(50%);
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
 }
 
 .highlight {
@@ -35,7 +121,7 @@
 /* Tip admonitions follow the accent colour. */
 .md-typeset .admonition.tip,
 .md-typeset details.tip {
-    border-color: var(--rct-accent);
+    border-color: var(--md-accent-fg-color);
 }
 
 /* Feature cards on the home page. */
@@ -52,13 +138,14 @@
     margin: 0;
     padding: 1rem;
     border: 0.05rem solid var(--md-default-fg-color--lightest);
-    border-radius: 0.5rem;
-    transition: box-shadow 0.25s, border-color 0.25s;
+    border-radius: 1rem;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
 .md-typeset .grid.cards>ul>li:hover {
-    border-color: var(--rct-accent);
-    box-shadow: 0 0.2rem 0.5rem rgba(0, 0, 0, 0.15);
+    border-color: var(--md-accent-fg-color);
+    box-shadow: var(--rct-shadow);
+    transform: translateY(-2px);
 }
 
 /* Large, vertically centred card icons. */
@@ -71,7 +158,33 @@
 }
 
 .md-typeset .md-button {
+    border-radius: 999px;
     margin: 0.25em 0.25em 0.25em 0;
+}
+
+.md-typeset .md-button:not(.md-button--primary) {
+    border-color: var(--md-typeset-a-color);
+    color: var(--md-typeset-a-color);
+}
+
+.md-typeset .md-button:not(.md-button--primary):hover,
+.md-typeset .md-button:not(.md-button--primary):focus-visible {
+    background: var(--rct-brand);
+    border-color: var(--rct-brand);
+    color: #fff;
+}
+
+.md-typeset .md-button--primary {
+    background: var(--rct-brand);
+    border-color: var(--rct-brand);
+    color: #fff;
+}
+
+.md-typeset .md-button--primary:hover,
+.md-typeset .md-button--primary:focus-visible {
+    background: var(--rct-brand-hover);
+    border-color: var(--rct-brand-hover);
+    color: #fff;
 }
 
 /* Plain tables: slightly smaller text, shaded header cells. */
@@ -197,6 +310,8 @@
         max-width: none;
         margin: 0;
         padding: 0;
+        border: 0;
+        box-shadow: none;
     }
 
     .md-typeset {
@@ -217,5 +332,22 @@
     .md-typeset .highlight code {
         background-color: #f5f5f5;
         color: #000;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .md-typeset .grid.cards>ul>li {
+        transition: none;
+    }
+
+    .md-typeset .grid.cards>ul>li:hover {
+        transform: none;
+    }
+}
+
+@media screen and (max-width: 76.234375em) {
+    .md-content__inner {
+        border-radius: 1rem;
+        margin-inline: 0.4rem;
     }
 }

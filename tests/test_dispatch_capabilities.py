@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_capabilities.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Per-device hardware capabilities: model, gate, port, adapter and the dispatch lock.
@@ -22,6 +23,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.core.errors import DeviceApiError
 from app.dispatch.capabilities import (
     CapabilityName,
     CapabilityRecord,
@@ -43,7 +45,6 @@ from app.dispatch.models import (
     PowerSetpoint,
 )
 from app.dispatch.store import DispatchStore
-from app.errors import DeviceApiError
 from tests.conftest import ManualClock
 from tests.test_dispatch_core import (
     FakeDispatchGateway,

@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-energy-controls.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -538,12 +539,12 @@
       try {
         const result = await api(`${path}/mode`, { method: 'PUT', body: JSON.stringify({ mode: wanted }) });
         pendingMode = null;
-        // Manual with an unfinished setup stays locked; the toast must not promise otherwise.
-        const locked = wanted === 'manual' && energyNeedsSetup(energyChecklist(device));
-        toast(locked ? ENERGY_MODE_TOAST_MANUAL_LOCKED : ENERGY_MODE_TOASTS[wanted]);
         selected = null;
         if (wanted === 'off') hardwareStrategy = { code: 4, label: 'Internal', stale: false };
         await applyActionResult(result);
+        // Judge readiness from the adopted response, not the device state before the mode change.
+        const locked = wanted === 'manual' && (result.status_available === false || energyNeedsSetup(energyChecklist(device)));
+        toast(locked ? ENERGY_MODE_TOAST_MANUAL_LOCKED : ENERGY_MODE_TOASTS[wanted]);
         if (wanted === 'off') pollHardwareStrategies();
       } catch (error) { toast(messageFrom(error), 'danger'); }
       finally { pendingMode = null; setBusy(false); }
@@ -763,4 +764,3 @@
     render();
     return panel;
   }
-

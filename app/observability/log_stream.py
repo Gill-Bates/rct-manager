@@ -2,6 +2,7 @@
 #
 # app/observability/log_stream.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The ``tsdb.log`` producer: capture the app's own TSDB-relevant log records for the admin SSE feed.
@@ -44,7 +45,12 @@ TSDB_LOG_EVENT = "tsdb.log"
 #                           the ``_await_password_change`` "starting ... export" line).
 # ``app.admin.api`` is intentionally excluded: ``_tsdb_view`` only assembles the status dict and logs
 # nothing export-specific; that status stays on the page as a separate tile, never as log output.
-TSDB_LOGGER_PREFIXES: tuple[str, ...] = ("app.export", "app.api.app_factory")
+TSDB_LOGGER_PREFIXES: tuple[str, ...] = (
+    "app.export",
+    "app.api.app_factory",
+    "gillbates_questdb_client.retention",
+    "gillbates_tsdb_sqlite",
+)
 
 # Backlog ring buffer size (recent events replayed on connect) and the full-queue drop behaviour.
 _RING_SIZE = 500

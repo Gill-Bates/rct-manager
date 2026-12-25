@@ -2,6 +2,7 @@
 #
 # app/gateway/history.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-neutral port for completed daily consumption kept by the device itself.

@@ -2,6 +2,7 @@
 #
 # app/scheduling/retry.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Retry rules; reads and writes are strictly separate (Requirement 8 versus 9)."""
@@ -10,8 +11,8 @@ import asyncio
 import contextlib
 from dataclasses import dataclass
 
-from app.clock import Clock
-from app.errors import DeviceMaintenance, DeviceTimeout
+from app.core.clock import Clock
+from app.core.errors import DeviceMaintenance, DeviceTimeout
 from app.transport.endpoint import TransportEndpoint
 from app.transport.types import SendOutcome, TransactionRequest, TransactionResult
 
@@ -31,7 +32,7 @@ def backoff_seconds(attempt: int, cfg: RetryConfig) -> float:
     return min(cfg.backoff_initial_ms * 2 ** (attempt - 2), cfg.backoff_max_ms) / 1000
 
 
-async def cancel_and_wait(*tasks: "asyncio.Future[object]") -> None:
+async def cancel_and_wait(*tasks: asyncio.Future[object]) -> None:
     """Cancel and drain helper tasks so none outlives its cancelled owner (e.g. the endpoint lock)."""
     for t in tasks:
         t.cancel()

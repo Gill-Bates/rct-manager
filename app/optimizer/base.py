@@ -2,6 +2,7 @@
 #
 # app/optimizer/base.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Pure provider and planning contracts for the optimizer boundary."""

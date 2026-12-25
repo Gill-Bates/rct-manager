@@ -2,6 +2,7 @@
 #
 # app/transport/types.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Types shared by the transport layer and the scheduling layer."""
@@ -11,10 +12,11 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
-from app.config import DeviceKey
-from app.errors import DeviceApiError
-from app.protocol.frames import Frame
-from app.protocol.types import PLANT_BIT, Command
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import PLANT_BIT, Command
+
+from app.core.config import DeviceKey
+from app.core.errors import DeviceApiError
 
 if TYPE_CHECKING:
     from app.scheduling.budget import BudgetHandle
@@ -40,7 +42,7 @@ class TransactionRequest:
     idempotent: bool = False  # registry flag; conservative default blocks automatic write retries
     is_action: bool = False  # action variables are never retried automatically
     abandoned: bool = False
-    charge: "BudgetHandle | None" = None  # released by the serializer unless the transaction starts
+    charge: BudgetHandle | None = None  # released by the serializer unless the transaction starts
     read_total_timeout_seconds: float | None = None  # overrides RetryConfig for this read (bounded readbacks)
 
 

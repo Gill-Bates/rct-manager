@@ -2,6 +2,7 @@
 #
 # tests/test_server.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Server startup and shutdown: process smoke test, signal handling, bind warning, access-log level, docs log line, startup gate and first-start password handover."""
@@ -25,6 +26,10 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+from gillbates_rct_protocol.frames import encode_frame
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import Command
 
 import app.__main__ as entry
 from app.admin.store import AdminStore
@@ -35,11 +40,7 @@ from app.api.server import (
     GracefulServer,
     first_start_banner,
 )
-from app.catalog.registry import RegistryCatalog
 from app.gateway.base import DeviceState
-from app.protocol.frames import encode_frame
-from app.protocol.stream import StreamParser
-from app.protocol.types import Command
 from tests.api_helpers import (
     REGISTRY_FIXTURE,
     make_settings,
@@ -74,7 +75,7 @@ def _free_http_port() -> socket.socket:
 def _fake_device(
     result: dict, slow_object: int, ready: threading.Event, slow_hit: threading.Event
 ) -> None:
-    from app.protocol.frames import Frame
+    from gillbates_rct_protocol.frames import Frame
 
     async def handle(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -461,7 +462,10 @@ async def test_jobs_wait_for_password_change_then_start(tmp_path, caplog, monkey
             DeviceState.STARTING
         }  # no heartbeat while the bootstrap password stands
         assert not spot_started.is_set() and not solar_started.is_set()
-        assert "Initial admin password not changed yet" in caplog.text
+        assert (
+            "Initial admin password not changed yet! Log in and change your password "
+            "to start the application's background tasks."
+        ) in caplog.text
         assert (
             await harness.client.get("/login")
         ).status_code == 200  # the admin UI stays reachable
@@ -488,6 +492,243 @@ async def test_later_start_with_changed_password_runs_jobs_immediately(
     ) as second:  # settle=True: heartbeat ran at once
         assert DeviceState.STARTING not in _states(second.app)
     assert "Initial admin password not changed yet" not in caplog.text
+
+
+def _startup_resources(monkeypatch):
+    from app.api import app_factory
+    from app.core.clock import SystemClock
+
+    events = []
+    workers = []
+
+    async def idle():
+        await asyncio.Future()
+
+    def start_serializer():
+        workers.append(asyncio.create_task(idle()))
+
+    async def stop_serializer():
+        events.append("serializer stopped")
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        return 0
+
+    async def drain():
+        events.append("store threads drained")
+
+    async def close_endpoint():
+        events.append("endpoint closed")
+
+    serializer = SimpleNamespace(
+        start=start_serializer,
+        stop=stop_serializer,
+        stop_accepting=lambda: events.append("serializer not accepting"),
+        drain=drain,
+    )
+    endpoint = SimpleNamespace(start=idle, close=close_endpoint, abort=lambda: events.append("endpoint aborted"))
+    parts = app_factory._Parts(endpoints=[endpoint], serializers=[serializer])
+    clock = SystemClock()
+    runtime = SimpleNamespace(
+        tasks=[],
+        devices={},
+        energy=None,
+        clock=clock,
+        shutting_down=lambda: False,
+        shutdown=app_factory.ShutdownCoordinator(
+            clock,
+            grace_seconds=5,
+            periodic_reserve_seconds=1,
+            serializers=[serializer],
+            periodic=[],
+            endpoints=[endpoint],
+        ),
+    )
+    store = SimpleNamespace(
+        password_change_pending=lambda: False,
+        close=lambda: events.append("admin store closed"),
+    )
+    hub = app_factory.EventHub()
+    app_factory.register_tsdb_log_type(hub)
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            admin_store=store,
+            dispatch_store=SimpleNamespace(close=lambda: events.append("dispatch store closed")),
+            event_hub=hub,
+        )
+    )
+    monkeypatch.setattr(app_factory, "drain_store_threads", drain)
+    lifespan = app_factory._lifespan(runtime, parts, SimpleNamespace(), None)
+    return SimpleNamespace(
+        app=app,
+        runtime=runtime,
+        store=store,
+        hub=hub,
+        serializer=serializer,
+        workers=workers,
+        events=events,
+        lifespan=lifespan,
+    )
+
+
+def _assert_startup_closed(resources, handlers):
+    assert logging.getLogger().handlers == handlers
+    assert resources.hub._closed
+    assert resources.hub._loop is None
+    assert resources.workers and all(task.done() for task in resources.workers)
+    assert all(task.done() for task in resources.runtime.tasks)
+    assert "serializer stopped" in resources.events
+    assert "endpoint closed" in resources.events
+    assert resources.events[-3:] == ["store threads drained", "admin store closed", "dispatch store closed"]
+
+
+@pytest.mark.parametrize("stage", ["serializer", "password", "jobs"])
+async def test_startup_failure_closes_acquired_resources(monkeypatch, stage):
+    resources = _startup_resources(monkeypatch)
+    handlers = list(logging.getLogger().handlers)
+    failure = RuntimeError("startup failed")
+
+    def fail():
+        if stage == "serializer":
+            resources.workers.append(asyncio.create_task(asyncio.Event().wait()))
+        else:
+            assert len(logging.getLogger().handlers) == len(handlers) + 1
+        raise failure
+
+    if stage == "serializer":
+        resources.serializer.start = fail
+    elif stage == "password":
+        resources.store.password_change_pending = fail
+    else:
+        resources.app.state.consumption_historian = SimpleNamespace(run=fail)
+    async with asyncio.timeout(5):
+        with pytest.raises(RuntimeError, match="startup failed") as raised:
+            async with resources.lifespan(resources.app):
+                pytest.fail("startup unexpectedly succeeded")
+    assert raised.value is failure
+    _assert_startup_closed(resources, handlers)
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_startup_cancellation_closes_acquired_resources(monkeypatch, cleanup_fails, caplog):
+    resources = _startup_resources(monkeypatch)
+    handlers = list(logging.getLogger().handlers)
+    entered = asyncio.Event()
+    from app.api import app_factory
+
+    original_store_thread = app_factory.store_thread
+    if cleanup_fails:
+        close_dispatch = resources.app.state.dispatch_store.close
+
+        def fail_close():
+            close_dispatch()
+            raise OSError("dispatch close failed")
+
+        resources.app.state.dispatch_store.close = fail_close
+
+    async def store_thread(func, *args, **kwargs):
+        if func is resources.store.password_change_pending:
+            assert len(logging.getLogger().handlers) == len(handlers) + 1
+            entered.set()
+            await asyncio.Future()
+        return await original_store_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(app_factory, "store_thread", store_thread)
+
+    async def startup():
+        async with resources.lifespan(resources.app):
+            pytest.fail("startup unexpectedly succeeded")
+
+    task = asyncio.create_task(startup())
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        _assert_startup_closed(resources, handlers)
+        if cleanup_fails:
+            assert "preserving the original exception" in caplog.text
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("stage", ["drain", "admin", "dispatch"])
+async def test_startup_error_survives_failed_cleanup(monkeypatch, stage, caplog):
+    from app.api import app_factory
+
+    resources = _startup_resources(monkeypatch)
+    handlers = list(logging.getLogger().handlers)
+    failure = RuntimeError("startup failed")
+
+    def fail_start():
+        raise failure
+
+    def fail_close():
+        resources.events.append(f"{stage} cleanup failed")
+        raise OSError("cleanup failed")
+
+    resources.store.password_change_pending = fail_start
+    if stage == "drain":
+
+        async def fail_drain():
+            fail_close()
+
+        monkeypatch.setattr(app_factory, "drain_store_threads", fail_drain)
+    elif stage == "admin":
+        resources.store.close = fail_close
+    else:
+        resources.app.state.dispatch_store.close = fail_close
+    async with asyncio.timeout(5):
+        with pytest.raises(RuntimeError, match="startup failed") as raised:
+            async with resources.lifespan(resources.app):
+                pytest.fail("startup unexpectedly succeeded")
+    assert raised.value is failure
+    assert logging.getLogger().handlers == handlers
+    assert resources.hub._closed
+    assert all(task.done() for task in resources.workers + resources.runtime.tasks)
+    assert f"{stage} cleanup failed" in resources.events
+    assert resources.events[-1] == ("dispatch cleanup failed" if stage == "dispatch" else "dispatch store closed")
+    assert "preserving the original exception" in caplog.text
+
+
+async def test_cleanup_error_without_startup_failure_remains_visible(monkeypatch):
+    resources = _startup_resources(monkeypatch)
+    handlers = list(logging.getLogger().handlers)
+    failure = OSError("dispatch close failed")
+    close_dispatch = resources.app.state.dispatch_store.close
+
+    def fail_close():
+        close_dispatch()
+        raise failure
+
+    resources.app.state.dispatch_store.close = fail_close
+    resources.store.password_change_pending = lambda: True
+    async with asyncio.timeout(5):
+        with pytest.raises(OSError, match="dispatch close failed") as raised:
+            async with resources.lifespan(resources.app):
+                pass
+    assert raised.value is failure
+    _assert_startup_closed(resources, handlers)
+
+
+async def test_shutdown_failure_still_closes_tasks_and_stores(monkeypatch):
+    resources = _startup_resources(monkeypatch)
+    handlers = list(logging.getLogger().handlers)
+    failure = RuntimeError("shutdown failed")
+
+    async def fail_shutdown():
+        raise failure
+
+    resources.runtime.shutdown.run = fail_shutdown
+    resources.store.password_change_pending = lambda: True
+    async with asyncio.timeout(5):
+        with pytest.raises(RuntimeError, match="shutdown failed") as raised:
+            async with resources.lifespan(resources.app):
+                pass
+    assert raised.value is failure
+    _assert_startup_closed(resources, handlers)
 
 
 BOOTSTRAP_PASSWORD = "Xk7-pw29"
@@ -518,6 +759,149 @@ async def test_first_start_password_is_printed_to_the_console(
     printed = capsys.readouterr().out
     assert BOOTSTRAP_PASSWORD in printed and "FIRST START" in printed
     assert not (settings.admin_db_path.parent / "initial-admin-password").exists()
+
+
+def test_saved_authentication_opt_out_warns_after_factory_loading(tmp_path, caplog):
+    settings = _gate_settings(tmp_path)
+    store = AdminStore(settings.admin_db_path, "s" * 48)
+    store.initialize()
+    store.put("operator_settings", {"auth_required": False})
+    store.close()
+    with caplog.at_level(logging.WARNING, logger="app.core.config"):
+        app = create_app(settings)
+    try:
+        warnings = [record for record in caplog.records if "authentication is DISABLED" in record.getMessage()]
+        assert len(warnings) == 1
+        assert app.state.runtime.settings.auth_required is False
+    finally:
+        app.state.admin_store.close()
+
+
+def test_failed_application_assembly_closes_store_and_preserves_primary_error(tmp_path, monkeypatch):
+    from app.api import app_factory
+
+    stores = []
+    failure = RuntimeError("graph assembly failed")
+    real_store = AdminStore
+
+    def store(*args):
+        result = real_store(*args)
+        stores.append(result)
+        return result
+
+    def fail_build(*args):
+        raise failure
+
+    monkeypatch.setattr(app_factory, "AdminStore", store)
+    monkeypatch.setattr(app_factory, "_build", fail_build)
+    with pytest.raises(RuntimeError) as raised:
+        create_app(_gate_settings(tmp_path))
+    assert raised.value is failure
+    assert len(stores) == 1 and stores[0]._touch_pool._shutdown
+
+
+async def test_startup_teardown_cancels_queued_background_restart(monkeypatch):
+    from app.api.restart import BackgroundRestart
+
+    resources = _startup_resources(monkeypatch)
+    resources.store.password_change_pending = lambda: True
+    calls = []
+    restart = BackgroundRestart(lambda: calls.append(True), debounce=0, min_interval=0, last_restart=0)
+    resources.app.state.background_restart = restart
+    async with resources.lifespan(resources.app):
+        restart.request("listener", asyncio.get_running_loop())
+    await asyncio.sleep(0)
+    assert not calls and restart._handle is None
+    assert restart.request("late listener", asyncio.get_running_loop()) is False
+
+
+async def test_shutdown_without_a_coordinator_still_exits():
+    instance = GracefulServer(uvicorn.Config(lambda *args: None), SimpleNamespace(shutdown=None))
+    instance.request_restart()
+    assert instance.should_exit and instance._drained and instance.restart_requested
+
+
+async def test_cancelled_password_read_is_drained_before_store_close(monkeypatch):
+    resources = _startup_resources(monkeypatch)
+    entered, released = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    reads = 0
+
+    def password_pending():
+        nonlocal reads
+        reads += 1
+        if reads > 1:
+            loop.call_soon_threadsafe(entered.set)
+            assert released.wait(5), "password reader was not released"
+            resources.events.append("password read finished")
+        return True
+
+    async def drain():
+        from app.admin.store_threads import drain_store_threads
+
+        released.set()
+        await drain_store_threads()
+        resources.events.append("store threads drained")
+
+    from app.api import app_factory
+
+    resources.store.password_change_pending = password_pending
+    monkeypatch.setattr(app_factory, "drain_store_threads", drain)
+    try:
+        async with asyncio.timeout(10):
+            async with resources.lifespan(resources.app):
+                await entered.wait()
+        assert resources.events.index("password read finished") < resources.events.index("admin store closed")
+    finally:
+        released.set()
+
+
+async def test_cancelled_dispatch_build_joins_and_closes_unpublished_store(tmp_path, monkeypatch):
+    from app.api import app_factory
+
+    settings = _gate_settings(tmp_path).model_copy(update={"enable_write_support": False})
+    async with running_app(settings, settle=False, authorize=False) as harness:
+        entered, released = asyncio.Event(), threading.Event()
+        closed = []
+        loop = asyncio.get_running_loop()
+        bundle = SimpleNamespace(store=SimpleNamespace(close=lambda: closed.append(True)))
+
+        def build(*args):
+            loop.call_soon_threadsafe(entered.set)
+            assert released.wait(5), "dispatch builder was not released"
+            return bundle
+
+        monkeypatch.setattr(app_factory, "_create_dispatch", build)
+        harness.runtime.settings = harness.runtime.settings.model_copy(update={"enable_write_support": True})
+        task = asyncio.create_task(harness.app.state.enable_dispatch())
+        try:
+            async with asyncio.timeout(10):
+                await entered.wait()
+                task.cancel()
+                released.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert closed == [True]
+            assert harness.runtime.dispatch is None and harness.app.state.dispatch_store is None
+        finally:
+            released.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("loader", ["_load_spotmarket_config", "_load_weather_config"])
+@pytest.mark.parametrize("stored", [None, {"provider": "invalid"}, ValueError("unreadable settings")])
+def test_domain_configuration_loaders_keep_independent_default_fallbacks(loader, stored, caplog):
+    from app.api import app_factory
+
+    def get(key):
+        if isinstance(stored, ValueError):
+            raise stored
+        return stored
+
+    load = getattr(app_factory, loader)
+    assert load(SimpleNamespace(get=get)) == load(None)
+    assert bool(caplog.records) is (stored is not None)
 
 
 def test_first_start_banner_prints_the_password_and_the_url() -> None:

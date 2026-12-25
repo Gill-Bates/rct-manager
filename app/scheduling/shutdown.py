@@ -2,6 +2,7 @@
 #
 # app/scheduling/shutdown.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Shutdown phases with one overall deadline (Requirement 27)."""
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from app.clock import Clock
+from app.core.clock import Clock
 from app.scheduling.periodic import PeriodicManager
 from app.scheduling.retry import cancel_and_wait
 from app.scheduling.serializer import AccessSerializer

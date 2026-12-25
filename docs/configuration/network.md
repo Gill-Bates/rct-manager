@@ -24,9 +24,12 @@ FORWARDED_HEADER=X-Forwarded-For
     Without them all callers share the proxy address, and the failed logins of
     one client lock out every client.
 
-`TRUSTED_PROXIES` is the only proxy trust list; no other forwarded-header handling exists. The
-admin interface takes the browser scheme from `X-Forwarded-Proto` only from these networks;
-behind an unlisted TLS proxy, saving in the GUI fails the same-origin check with 403.
+`TRUSTED_PROXIES` is the only proxy trust list. Saving in the GUI is checked against the browser's
+`Sec-Fetch-Site` header. Clients that do not send it are checked by `Origin` or `Referer`; the scheme
+then comes from `X-Forwarded-Proto` only for trusted proxies, so behind an unlisted TLS proxy they
+get 403.
+
+Both values are saved at the first start. Later, change them on the GUI **Settings** page.
 
 ## Listener and container port
 
@@ -54,5 +57,6 @@ together with `TRUSTED_PROXIES`; `Forwarded` (RFC 7239) is rejected.
 
 ## Interactive documentation
 
-`/docs` and `/openapi.json` are served only with `DOCS_PUBLIC=true`; otherwise both answer 404
-`docs_not_available`, including on loopback.
+`/docs` and `/openapi.json` are served only when enabled on the GUI **Settings** page
+(`DOCS_PUBLIC=true` at the first start); otherwise both answer 404 `docs_not_available`, including
+on loopback.

@@ -1,6 +1,7 @@
 //
 // tests/js/admin-weather.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the Weather tab's location autocomplete and kWp handling. Run with Node's
@@ -92,13 +93,15 @@ function harness({ apiImpl } = {}) {
     createElement: (tag) => makeNode(tag, byId),
     createDocumentFragment: () => makeNode('fragment', byId),
     addEventListener(type, handler) { this._docListeners[type] = handler; },
+    removeEventListener(type, handler) { if (this._docListeners[type] === handler) delete this._docListeners[type]; },
+    hidden: false,
   };
   const context = {
     document,
     $: (id) => byId.get(id) || null,
     element: (tag, className, value) => { const n = makeNode(tag, byId); if (className) n.className = className; if (value !== undefined) n.textContent = String(value); return n; },
     api: apiImpl || (async (p) => { paths.push(p); return { status: 'ok', results: [] }; }),
-    toast: () => { },
+    toast: () => { }, pollDelay: (delay) => delay,
     messageFrom: (e) => e.message,
     spotMarketLoadingState: () => makeNode('div'),
     // The shared title-row badge helper lives in admin-spot-market.js; record what it is asked to show.
@@ -541,10 +544,45 @@ test('an unavailable forecast preview retries promptly and backs off', async () 
   await h.context.previewWeather();
   h.context.scheduleWeatherPreview({ immediate: true, resetRetry: false });
   await flush();
-  assert.deepEqual(delays, [5000, 10000]);
+  assert.deepEqual(delays, [15000, 5000, 15000, 10000]);
   h.context.scheduleWeatherPreview({ immediate: true });
   await flush();
   assert.equal(delays.at(-1), 5000, 'a user action resets the retry delay');
+});
+
+test('hidden and inactive Weather tabs do not schedule or request projections', async () => {
+  const h = harness();
+  const pane = h.context.element('div'); pane.id = 'energy-pane-weather';
+  h.context.element('div').id = 'weather-preview';
+  const timers = [], calls = [];
+  h.context.setTimeout = (_callback, delay) => { timers.push(delay); return timers.length; };
+  h.context.clearTimeout = () => {};
+  h.context.api = async (path) => { calls.push(path); return {}; };
+  h.context.scheduleWeatherPreview();
+  await h.context.previewWeather();
+  assert.deepEqual(timers, []);
+  assert.deepEqual(calls, []);
+  pane.classList.add('active'); h.context.document.hidden = true;
+  h.context.scheduleWeatherPreview();
+  await h.context.previewWeather();
+  assert.deepEqual(timers, []);
+  h.context.document.hidden = false;
+  h.context.scheduleWeatherPreview();
+  assert.equal(timers.length, 1);
+});
+
+test('provider field validation reuses and clears its own error node', () => {
+  const h = harness();
+  renderForm(h);
+  const control = h.providerFieldsContainer.querySelector('[data-field="provider"]');
+  assert.ok(control);
+  h.context.setWeatherFieldError('provider', 'Invalid provider');
+  const error = h.byId.get('weather-provider-error');
+  h.context.setWeatherFieldError('provider', 'Provider required');
+  assert.equal(h.byId.get('weather-provider-error'), error);
+  assert.equal(error.textContent, 'Provider required');
+  h.context.clearWeatherFieldErrorFor(control);
+  assert.equal(error.textContent, '');
 });
 
 // Count how often the preview container is rewritten, so a test can tell a stable card from a
@@ -592,7 +630,7 @@ test('an unsaved configuration renders no status badge, context row or message a
   assert.equal(target.children.length, 0, 'the preview shows nothing before the configuration is saved');
   assert.equal(h.context.__status, null, 'no status badge before the configuration is saved');
   assert.equal(h.byId.get('weather-next24').children.length, 0);
-  assert.deepEqual(delays, [], 'an unsaved state cannot resolve by itself, so it is not polled');
+  assert.deepEqual(delays, [15000], 'only the finite request deadline is scheduled, never another poll');
 });
 
 test('a refresh keeps the shown preview in place and an identical payload does not re-render it', async () => {

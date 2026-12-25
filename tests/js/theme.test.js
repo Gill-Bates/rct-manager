@@ -1,6 +1,7 @@
 //
 // tests/js/theme.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Theme preference state machine of app/admin/static/js/theme.js: Auto/Light/Dark cycle,

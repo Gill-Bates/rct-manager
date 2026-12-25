@@ -2,6 +2,7 @@
 #
 # app/gateway/live_charge_limit.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """RCT producer for the Live Charge Envelope seam — INERT on this build.

@@ -2,6 +2,7 @@
 #
 # app/gateway/conventions.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The only mapping between RCT signed watts and dispatch directions (REQ-054/055)."""

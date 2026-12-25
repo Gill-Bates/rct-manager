@@ -1,6 +1,7 @@
 //
 // tests/js/dashboard-forecast.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the shared spot-widget forecast renderer. Run with Node's built-in runner
@@ -28,6 +29,9 @@ function harness({ spot, solar } = {}) {
   const chartConfigs = [];
   const visibleIds = new Set();
   const paths = [];
+  const timers = new Map();
+  const listeners = new Map();
+  let timerId = 0;
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, { textContent: '', hidden: true });
     return elements.get(id);
@@ -35,6 +39,8 @@ function harness({ spot, solar } = {}) {
   const document = {
     body: { dataset: { page: 'dashboard' } },
     documentElement: {},
+    addEventListener: (type, callback) => listeners.set(type, callback),
+    removeEventListener: (type) => listeners.delete(type),
     getElementById: element,
     querySelector: (selector) => ({
       classList: { contains: () => !visibleIds.has(selector.match(/data-widget-id="([^"]+)"/)[1]) },
@@ -43,6 +49,8 @@ function harness({ spot, solar } = {}) {
     head: { append(script) { scripts.push(script); } },
   };
   const window = {
+    addEventListener: (type, callback) => listeners.set(type, callback),
+    removeEventListener: (type) => listeners.delete(type),
     RCTAdmin: {
       api: async (url) => {
         paths.push(url);
@@ -51,21 +59,23 @@ function harness({ spot, solar } = {}) {
         if (solar) data.solar = solar();
         return data;
       },
-      messageFrom: (error) => error.message
+      messageFrom: (error) => error.message, pollDelay: (delay) => delay,
     },
     Chart: class {
-      constructor(_canvas, config) { chartConfigs.push(config); this.destroyed = false; }
+      constructor(_canvas, config) { chartConfigs.push(config); this.destroyed = false; this.options = config.options; this.data = config.data; }
       destroy() { this.destroyed = true; } resize() { }
+      update() { }
     },
     ChartDataLabels: {},
   };
   window.Chart.register = () => { };
   vm.runInNewContext(SOURCE, {
-    document, window, URLSearchParams, setInterval() { }, setTimeout() { }, AbortController,
+    document, window, URLSearchParams, setInterval() { }, clearInterval() {},
+    setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; }, clearTimeout(id) { timers.delete(id); }, AbortController,
     getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
   });
   const pump = async () => { await new Promise((resolve) => setImmediate(resolve)); };
-  return { api: window.RCTDashboardForecast, elements, element, scripts, chartConfigs, visibleIds, paths, pump };
+  return { api: window.RCTDashboardForecast, elements, element, scripts, chartConfigs, visibleIds, paths, pump, timers, listeners, document };
 }
 
 const BASE_CURVE = [
@@ -312,4 +322,44 @@ test('a provider error produces an understandable solar status', async () => {
   h.api.sync();
   await h.pump();
   assert.equal(h.element('solar-forecast-status-value').textContent, 'Data unavailable');
+});
+
+test('unavailable forecasts back off with one timer, pause while hidden and clean up on page exit', async () => {
+  const h = harness({ solar: () => availableSolar({ status: 'unavailable', energy_next_24h_wh: null, future_curve: [] }) });
+  h.visibleIds.add('solar-forecast-status');
+  h.api.sync();
+  await h.pump();
+  for (const delay of [5000, 10000, 20000, 40000, 60000, 60000]) {
+    assert.equal(h.timers.size, 1);
+    const [id, timer] = [...h.timers][0];
+    assert.equal(timer.delay, delay);
+    h.timers.delete(id);
+    timer.callback();
+    await h.pump();
+  }
+  h.document.hidden = true;
+  h.listeners.get('visibilitychange')();
+  assert.equal(h.timers.size, 0);
+  const before = h.paths.length;
+  h.api.sync();
+  await h.pump();
+  assert.equal(h.paths.length, before);
+  h.document.hidden = false;
+  h.listeners.get('visibilitychange')();
+  await h.pump();
+  assert.equal(h.paths.length, before + 1);
+  h.listeners.get('pagehide')();
+  assert.equal(h.timers.size, 0);
+  h.api.sync();
+  await h.pump();
+  assert.equal(h.paths.length, before + 1);
+});
+
+test('theme changes update both forecast axes and datasets without another projection request', async () => {
+  const h = await renderCurve(availableSpot());
+  const before = h.paths.length;
+  h.listeners.get('rct-theme-change')();
+  assert.equal(h.paths.length, before);
+  assert.equal(h.chartConfigs[0].options.scales.x.ticks.color, '#123456');
+  assert.equal(h.chartConfigs[0].options.scales.y.grid.color, '#123456');
 });

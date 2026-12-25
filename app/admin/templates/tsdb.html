@@ -7,8 +7,40 @@
         <p class="text-secondary mb-0">Push metrics to InfluxDB 2 or QuestDB.</p>
     </div><span id="save-state" class="save-state text-secondary small" aria-live="polite"></span>
 </div>
-<div id="settings-sections" class="settings-grid">
-    <p class="text-secondary">Loading settings …</p>
+<ul class="nav nav-tabs energy-tabs mb-3" id="tsdb-tabs" role="tablist" aria-label="TSDB">
+    <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link active" id="tsdb-tab-settings" data-bs-toggle="tab"
+            data-bs-target="#tsdb-pane-settings" role="tab" aria-controls="tsdb-pane-settings" aria-selected="true">Settings</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" id="tsdb-tab-caching" data-bs-toggle="tab"
+            data-bs-target="#tsdb-pane-caching" role="tab" aria-controls="tsdb-pane-caching" aria-selected="false" tabindex="-1">Caching</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" id="tsdb-tab-log" data-bs-toggle="tab"
+            data-bs-target="#tsdb-pane-log" role="tab" aria-controls="tsdb-pane-log" aria-selected="false" tabindex="-1">Log</button>
+    </li>
+</ul>
+<div class="tab-content" id="tsdb-tab-content">
+    <div class="tab-pane show active" id="tsdb-pane-settings" role="tabpanel" aria-labelledby="tsdb-tab-settings" tabindex="0">
+        <div id="settings-sections" class="settings-grid">
+            <p class="text-secondary">Loading settings …</p>
+        </div>
+        <div id="export-actions" class="d-flex align-items-start"></div>
+    </div>
+    <div class="tab-pane" id="tsdb-pane-caching" role="tabpanel" aria-labelledby="tsdb-tab-caching" tabindex="0">
+        <section class="card">
+            <div class="card-body">
+                <div class="content-measure">
+                    <h2 class="h5 mb-2">Persistent metrics storage</h2>
+                    <p class="text-secondary">Internal records numeric snapshots locally. External databases use durable delivery queues that survive outages and restarts.</p>
+                    <p id="tsdb-cache-state" class="bg-body border rounded p-3 mb-3" role="status">Unknown: no local buffer observation.</p>
+                    <div id="tsdb-cache-stats" class="d-grid gap-3"></div>
+                    <p id="tsdb-cache-footnote" class="small text-secondary border-top pt-3 mt-3 mb-0">Counts refer to batch records, not metrics or samples. Sizes are payload bytes, not database file sizes. Oldest queued is the local enqueue time, not the sample timestamp. These are the exporter's last reported observations, not a fresh read of the local store. Local availability does not establish external database health.</p>
+                </div>
+            </div>
+        </section>
+    </div>
+    <div class="tab-pane" id="tsdb-pane-log" role="tabpanel" aria-labelledby="tsdb-tab-log" tabindex="0"></div>
 </div>
-<div id="export-actions" class="d-flex align-items-start"></div>
 {% endblock %}

@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-settings-view.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -85,6 +86,12 @@
       section.append(buildGroupBody(group));
       host.append(section);
     }
+    if (page === 'settings') {
+      $('settings-actions')?.replaceChildren(buildApplyBar('settings', {
+        onApply: () => { flushSettings({ sections: ['general'] }).catch((error) => toast(messageFrom(error), 'danger')); },
+      }));
+      refreshSettingsBar();
+    }
   }
 
   function renderAccount(body) {
@@ -99,7 +106,7 @@
   async function initSettings() {
     const [result, devices] = await Promise.all([
       api('settings'),
-      page === 'tsdb' ? api('devices') : Promise.resolve(null),
+      page === 'tsdb' ? api('devices').catch(() => null) : Promise.resolve(null),
     ]);
     settingsCommitted = structuredClone(result.settings || {});
     settingsDraft = structuredClone(settingsCommitted);
@@ -112,16 +119,19 @@
   }
 
   // Dashboard only: defer the sensitive settings read until the operator first opens the inverters
-  // modal, so a plain dashboard view never fetches it (SEC-06). Loads once; a failure is reported
-  // and leaves the "Loading settings …" placeholder so a later open can retry.
+   // modal, so a plain dashboard view never fetches it (SEC-06). Every open refreshes saved rows;
+   // the existing editor keeps its unsaved add-form input.
   function initInvertersModalLazy() {
     const modal = $('inverters-modal');
     if (!modal) return;
-    let loaded = false;
-    modal.addEventListener('show.bs.modal', () => {
-      if (loaded) return;
-      loaded = true;
-      initSettings().catch((error) => { loaded = false; toast(messageFrom(error), 'danger'); });
+     let loading = false;
+     modal.addEventListener('show.bs.modal', () => {
+       if (loading || deviceUi.busy) return;
+       loading = true;
+       ensureDeviceDraft(true).then(() => {
+         if ($('device-editor')) renderDeviceList();
+         else renderSettings();
+       }).catch((error) => toast(messageFrom(error), 'danger')).finally(() => { loading = false; });
     });
     // Each open starts without a pending add; the on-close toast fires only for an add made in
     // this interaction. A remove or an open/close with no add leaves the flag false and toasts nothing.
@@ -132,4 +142,3 @@
       toast('Inverter added.', 'success');
     });
   }
-

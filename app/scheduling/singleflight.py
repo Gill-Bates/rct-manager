@@ -2,6 +2,7 @@
 #
 # app/scheduling/singleflight.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """At most one caller-triggered, cache-eligible read per key (Requirement 15.12)."""

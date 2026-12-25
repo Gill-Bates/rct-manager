@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/dashboard-battery-health.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Battery health dashboard widgets: five tiles (usable kWh, remaining % vs datasheet, cycles, last
@@ -18,7 +19,6 @@
   const HEALTH = 'battery-health';
   const IDS = [...TILES, HEALTH, CHART];
   const REFRESH_MS = 5 * 60 * 1000;
-  const MAX_DEVICES = 8;
   const NO_DATA = 'No data yet';
 
   let chart = null;
@@ -35,6 +35,7 @@
 
   // One inverter's figures, or null with the reason why there is nothing to show.
   function facts(view) {
+    if (view.error) return { empty: view.error };
     if (!view.inverter_serial) return { empty: 'Serial unknown' };
     const points = Array.isArray(view.points) ? view.points : [];
     const last = points[points.length - 1];
@@ -211,16 +212,26 @@
 
   async function load(signal) {
     const devices = await window.RCTAdmin.api('energy/planning-devices', { signal, background: true });
-    const list = Array.isArray(devices) ? devices.slice(0, MAX_DEVICES) : [];
-    const entries = [];
-    for (const device of list) {
-      const view = await window.RCTAdmin.api(
-        `energy/devices/${encodeURIComponent(device.device_id)}/battery-calibration-history`, { signal, background: true });
-      const name = view.inverter_serial || device.device_name || device.device_id;
-      // device_name falls back to the device id when no display name is set; the serial reads better then.
-      const named = device.device_name && device.device_name !== device.device_id ? device.device_name : '';
-      entries.push({ view, f: facts(view), name, label: named || name, capacitySource: device.battery_capacity_source });
-    }
+    const list = Array.isArray(devices) ? devices : [];
+    const entries = new Array(list.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => {
+      while (next < list.length) {
+        const index = next++;
+        const device = list[index];
+        let view;
+        try {
+          view = await window.RCTAdmin.api(
+            `energy/devices/${encodeURIComponent(device.device_id)}/battery-calibration-history`, { signal, background: true });
+        } catch (error) {
+          if (signal.aborted || error?.status === 401 || error?.rateLimited) throw error;
+          view = { error: window.RCTAdmin.messageFrom(error) || 'Battery data unavailable' };
+        }
+        const name = view.inverter_serial || device.device_name || device.device_id;
+        const named = device.device_name && device.device_name !== device.device_id ? device.device_name : '';
+        entries[index] = { view, f: facts(view), name, label: named || name, capacitySource: device.battery_capacity_source };
+      }
+    }));
     return entries;
   }
 
@@ -264,7 +275,7 @@
   }
 
   function sync() {
-    if (!anyVisible()) {
+    if (document.hidden || !anyVisible()) {
       controller?.abort(); controller = null; generation++;
       destroy();
       return;
@@ -274,7 +285,12 @@
   }
 
   window.RCTDashboardBatteryHealth = Object.freeze({ sync, resize: () => chart?.resize() });
-  setInterval(() => { if (!document.hidden && anyVisible()) void refresh(); }, REFRESH_MS);
+  const timer = setInterval(() => { if (!document.hidden && anyVisible()) void refresh(); }, REFRESH_MS);
   window.addEventListener('rct-theme-change', syncTheme);
+  window.addEventListener('pagehide', () => {
+    clearInterval(timer);
+    controller?.abort(); controller = null; generation++;
+    destroy();
+  });
   sync();
 })();

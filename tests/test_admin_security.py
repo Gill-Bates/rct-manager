@@ -2,6 +2,7 @@
 #
 # tests/test_admin_security.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Security and persistence regressions of the administration backend."""
@@ -19,14 +20,14 @@ import pytest
 
 from app.admin.store import AdminStore
 from app.api.app_factory import create_app
-from app.config import Settings
+from app.core.config import Settings
 
 PASSWORD2 = "a much stronger password"
 
 
 @pytest.fixture(autouse=True)
 def _restore_root_log_level():
-    """The log level is applied live to the root logger; keep it from leaking into other tests."""
+    """Keep test logging changes from leaking into other tests."""
     level = logging.getLogger().level
     yield
     logging.getLogger().setLevel(level)
@@ -196,7 +197,8 @@ async def test_login_and_password_change_guesses_are_throttled(booted):
         ).status_code == 429  # even the right one is blocked
     fresh = create_app(_settings(booted[0].admin_db_path.parent))
     async with _client(fresh) as client:
-        login = await _login(client, password)
+        # A restart reissues the unchanged bootstrap password.
+        login = await _login(client, fresh.state.first_start_password)
         csrf = login.json()["csrf_token"]
         codes = []
         for _ in range(8):
@@ -351,6 +353,20 @@ def test_expired_sessions_are_purged(tmp_path, monkeypatch):
     assert len(_rows(store.path, "sessions")) == 1
 
 
+def test_parallel_session_creation_keeps_each_session_valid(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = AdminStore(tmp_path / "rct.db", "x" * 48)
+    try:
+        store.initialize()
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            sessions = list(workers.map(lambda _: store.new_session(), range(12)))
+        assert len({token for token, _ in sessions}) == 12
+        assert all(store.session(token) is not None for token, _ in sessions)
+    finally:
+        store.close()
+
+
 def test_database_and_directory_permissions(tmp_path):
     path = tmp_path / "data" / "rct.db"
     path.parent.mkdir()
@@ -384,7 +400,7 @@ def test_hmac_secret_bootstrap_permissions(tmp_path, monkeypatch, caplog):
     assert "permissions corrected" in caplog.text
     link = tmp_path / "link.env"
     link.symlink_to(tmp_path / "target.env")
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
 
     with pytest.raises(ConfigError):
         _ensure_hmac_secret(link)
@@ -399,7 +415,7 @@ def test_existing_secret_file_behind_a_symlink_fails_closed_without_touching_the
     fail the start, and the symlink target's permissions must stay untouched (no chmod through it).
     """
     from app.__main__ import _ensure_hmac_secret
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
 
     monkeypatch.delenv("HMAC_SECRET", raising=False)
     monkeypatch.delenv("ADMIN_SECRET", raising=False)
@@ -420,7 +436,7 @@ def test_existing_secret_file_that_is_not_regular_fails_closed(tmp_path, monkeyp
     never sourced from something whose content a reader could control or that blocks the open.
     """
     from app.__main__ import _ensure_hmac_secret
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
 
     monkeypatch.delenv("HMAC_SECRET", raising=False)
     monkeypatch.delenv("ADMIN_SECRET", raising=False)
@@ -436,7 +452,7 @@ def test_too_open_secret_file_that_cannot_be_hardened_fails_closed(
     """P2-1: if a genuinely too-open secret file cannot be hardened to 0600, the start fails closed
     rather than warning and continuing with the secret still exposed."""
     from app.__main__ import _ensure_hmac_secret
-    from app.errors import ConfigError
+    from app.core.errors import ConfigError
 
     monkeypatch.delenv("HMAC_SECRET", raising=False)
     monkeypatch.delenv("ADMIN_SECRET", raising=False)
@@ -468,18 +484,10 @@ async def test_settings_apply_in_place_and_never_report_a_pending_restart(booted
             and "docs_public" in live.json()["live"]
         )
         assert app.state.runtime.settings.docs_public is True
-        level = await client.put(
-            "/admin/api/settings", headers=h, json={"log_level": "DEBUG"}
-        )
-        assert (
-            "restart_required" not in level.json() and level.json()["applying"] is False
-        )
-        assert app.state.runtime.settings.log_level == "DEBUG"
-        assert logging.getLogger().level == logging.DEBUG
         again = (await client.get("/admin/api/settings")).json()
         assert (
             "restart_required" not in again
-            and again["settings"]["log_level"] == "DEBUG"
+            and again["settings"]["docs_public"] is True
         )
         bad = await client.put(
             "/admin/api/settings", headers=h, json={"bind_port": 70000}
@@ -502,7 +510,7 @@ async def test_concurrent_autosaves_of_different_fields_are_kept(booted):
                 client.put("/admin/api/settings", headers=h, json=body)
                 for body in (
                     {"docs_public": True},
-                    {"log_level": "DEBUG"},
+                    {"metrics_require_token": False},
                     {"enable_metrics_endpoint": False},
                     {"behind_reverse_proxy": False},
                     {"auth_required": True},
@@ -511,11 +519,11 @@ async def test_concurrent_autosaves_of_different_fields_are_kept(booted):
         )
         assert [r.status_code for r in results] == [200] * 5
         view = (await client.get("/admin/api/settings")).json()["settings"]
-        assert view["docs_public"] is True and view["log_level"] == "DEBUG"
+        assert view["docs_public"] is True and view["metrics_require_token"] is False
         assert view["enable_metrics_endpoint"] is False
     saved = app.state.admin_store.get("operator_settings")
-    assert saved["docs_public"] is True and saved["log_level"] == "DEBUG"
-    assert app.state.admin_desired_settings.log_level == "DEBUG"
+    assert saved["docs_public"] is True and saved["metrics_require_token"] is False
+    assert app.state.admin_desired_settings.metrics_require_token is False
 
 
 @pytest.mark.asyncio
@@ -587,7 +595,7 @@ async def test_parameter_selection_limits_and_live_application(tmp_path):
 def test_concurrent_store_writes_do_not_lose_updates(tmp_path):
     store = AdminStore(tmp_path / "rct.db", "x" * 48)
     store.initialize()
-    from app.config import Settings
+    from app.core.config import Settings
 
     current = Settings(_env_file=None, hmac_secret="x" * 48)
     errors: list[BaseException] = []
@@ -600,7 +608,7 @@ def test_concurrent_store_writes_do_not_lose_updates(tmp_path):
 
     changes = [
         {"docs_public": True},
-        {"log_level": "DEBUG"},
+        {"metrics_require_token": False},
         {"enable_metrics_endpoint": False},
         {"bind_port": 9000},
     ]
@@ -637,7 +645,7 @@ def test_legacy_admin_secret_is_used_with_deprecation_warning(
     tmp_path, monkeypatch, caplog
 ):
     from app.__main__ import _ensure_hmac_secret
-    from app.config import load_settings
+    from app.core.config import load_settings
 
     env = tmp_path / "settings.env"
     env.write_text("ADMIN_SECRET=" + "o" * 44 + "\n")
@@ -646,7 +654,7 @@ def test_legacy_admin_secret_is_used_with_deprecation_warning(
     assert (
         env.read_text() == "ADMIN_SECRET=" + "o" * 44 + "\n"
     )  # no new key next to the old one
-    with caplog.at_level("WARNING", logger="app.config"):
+    with caplog.at_level("WARNING", logger="app.core.config"):
         settings = load_settings(env)
     assert settings.hmac_secret.get_secret_value() == "o" * 44
     assert "ADMIN_SECRET is deprecated, rename it to HMAC_SECRET" in caplog.text

@@ -15,16 +15,6 @@ consumption data feeds the [charging plan preview](charging-plan.md).
 
 The backfill closes gaps in the daily consumption record. It never invents quarter-hour data.
 
-```mermaid
-flowchart LR
-    LOC["Local 15-minute measurements<br/>household_load_power"] --> FC[Consumption forecast learning]
-    LOC --> DAY["Exact daily total<br/>local day coverage 90 % or more"]
-    LOG["Inverter daily logger<br/>logger_day_eload_log_ts"] --> MISS["Daily totals for missing days only"]
-    MISS --> DAY
-    LOG -.->|never trains| FC
-    LOG -.->|never split into 15-minute buckets| LOC
-```
-
 !!! info "The backfill never fabricates quarter-hour measurements and never trains the consumption forecast."
 
 | Source                       | Daily total | Forecast learning | 15-min profile |
@@ -39,23 +29,26 @@ Contract:
 - It covers **completed local calendar days only**, never the running day, for the last 60 days.
 - **Local complete measurement wins.** A day counts as locally measured at 90 % or more local-second
   coverage; otherwise a stored inverter total is used. The sum of both is never taken.
-- Only days that are neither measured locally nor stored yet are fetched. The values the inverter
-  provides go to `consumption_daily_history`; everything else stays `unavailable`.
+- Only days that are neither measured locally nor stored yet are fetched. Days without a value stay
+  `unavailable`.
 - The inverter day history is **never decomposed into artificial quarter-hour buckets**
   (`profile_available` is false for such days).
 - Days are local calendar dates of the site time zone; a 23 h or 25 h DST day is still one date.
 
 ### When it runs
 
-A background service starts shortly after the service start, after an outage and about once a day.
-It repairs multi-day outages and bootstraps the daily history of a new installation.
+The backfill runs shortly after the service starts, after an outage and about once a day. It repairs
+multi-day outages and fills the daily history of a new installation.
+
+Each run sends at most eight queries of up to 64 readings, with a two-second pause between queries
+to free the shared device queue. A site-time-zone change makes reconciliation due again; daily
+totals recorded under another time zone are not reused for the new local dates.
 
 ### Device query behaviour
 
 The history query is not a register write, but it is a request frame with a timestamp. A firmware
-that ignores it makes the request time out. The transport keeps the connection for other objects
-after the first miss, re-reads that object on a new connection and reconnects on a second miss in a
-row; the service then backs off for six hours.
+that ignores it makes the request time out. After repeated misses the service reconnects and waits six
+hours before it tries again.
 
 ### Logger semantics (hardware observations)
 
@@ -69,9 +62,6 @@ row; the service then backs off for six hours.
 | `before=` query boundary | On the tested inverter, the 2026-10-18 A/B returned the boundary point only when local wall-clock fields were encoded as UTC |
 | Duplicate points         | The logger may repeat one day's 23:59:59 point 8 to 16 times with values differing by under 1 Wh; the largest value wins  |
 
-Jitter within 5 Wh or 0.5 % is logged at debug level; only a larger spread logs a warning with the
-minimum and maximum.
-
 !!! note "`before=` A/B on the tested inverter"
     - A: true UTC instant `1792101600` as `before=`: the 2026-10-15 day point was **missing**.
     - B: local wall-clock `1792108800` encoded as UTC: the point was **present** at 18018.6797 Wh.
@@ -82,11 +72,12 @@ minimum and maximum.
 
 ## 15-minute measurement history
 
-The service builds a local history of the `household_load_power` metric. It does not depend on
-QuestDB, InfluxDB or metrics export. A passive observer buffers each value; a background task
-integrates the samples into fixed 15-minute energy buckets off the receiver path and writes them to
-the `consumption_history_intervals` SQLite table (one row per device and quarter hour). A SQLite
-error there never disturbs the inverter connection or the read cache.
+The service builds a local history of the `household_load_power` metric in fixed 15-minute energy
+buckets, stored in its own database. A database error never disturbs the inverter connection.
+This history is separate from Internal TSDB recording and external metrics export; switching or
+disabling a TSDB backend does not disable consumption capture or daily backfill. Power samples,
+counter samples and failed database batches use bounded buffers. Overflow drops the oldest entries
+and is logged, rather than growing memory without limit.
 
 | Rule                    | Value                                                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -95,12 +86,12 @@ error there never disturbs the inverter connection or the read cache.
 | Maximum integration gap | 5 minutes; a longer dropout leaves the period uncovered                                                    |
 | Per-bucket quality      | `sample_count` and `coverage_seconds` (at most 900 s)                                                      |
 | Missing samples         | Never read as `0 W`                                                                                        |
-| Retention               | Rolling **60 days** (code default); pruning touches only the consumption table                             |
+| Retention               | Rolling **60 days**                                                                                        |
 
 ### Counter capture
 
-`app/optimizer/meter.py` differences the cumulative load counter `energy_e_load_total` (Wh, float32)
-into 15-minute buckets next to the integrated `household_load_power`. A `HistoryBucket` has a quality:
+The service also derives 15-minute buckets from the cumulative load counter `energy_e_load_total`.
+Each bucket has a quality:
 
 | Quality   | Meaning                                           |
 | --------- | ------------------------------------------------- |
@@ -133,9 +124,8 @@ Both routes read the local store only and never access the device. Full paramete
 | `unavailable`      | `energy_wh` is null; the running day is always unavailable |
 
 The Charging plan tab shows the same data as a bar chart of the last 60 completed days (green:
-locally measured, blue: inverter day total, gap: unknown) with the daily average over known days,
-fed by `GET /admin/api/energy/devices/{device_id}/consumption-history` (local store only). While no
-day has data, the whole section stays hidden.
+locally measured, blue: inverter day total, gap: unknown) with the daily average over known days.
+While no day has data, the whole section stays hidden.
 
 ## Forecast learning versus daily reconciliation
 

@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-dashboard-cards.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -246,8 +247,8 @@
 
   // Explains statuses that deserve more than a label; matched against the server-provided text.
   const BATTERY_NOTICES = [
-    [/balancing required/i, 'The battery will balance its cells automatically; no action is needed.'],
-    [/balancing active/i, 'The battery is balancing its cells right now; this finishes on its own.'],
+    [/\bbalance due\b/i, 'The battery will balance its cells automatically; no action is needed.'],
+    [/\bbalancing\b/i, 'The battery is balancing its cells right now; this finishes on its own.'],
   ];
 
   // One cell of a card's key-value grid: decorative icon, then a <dl> holding only the label/value
@@ -627,4 +628,3 @@
     syncChildren(ref.card, [ref.head, ref.visual.node]);
     return { connected };
   }
-

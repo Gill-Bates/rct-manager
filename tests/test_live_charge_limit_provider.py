@@ -2,6 +2,7 @@
 #
 # tests/test_live_charge_limit_provider.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """AC-11: the RCT Live Charge Envelope producer is inert-until-verified.

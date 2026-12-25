@@ -2,6 +2,7 @@
 #
 # tests/test_plan_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Tests for the read-only charging-plan API and default-OFF runtime handoff."""
@@ -269,7 +270,7 @@ async def test_factory_default_off_handoff_logs_slots_without_commanding(
         with caplog.at_level(logging.INFO, logger="app.energy.plan_handoff"):
             async with asyncio.timeout(1.0):
                 while not any(
-                    "would offer charge" in record.message
+                    "Charging-plan preview for inverter main: grid charging" in record.message
                     for record in caplog.records
                     if record.name == "app.energy.plan_handoff"
                 ):
@@ -278,7 +279,7 @@ async def test_factory_default_off_handoff_logs_slots_without_commanding(
             service.scheduler.clear()
             async with asyncio.timeout(1.0):
                 while not any(
-                    "would offer auto" in record.message
+                    "no grid charging is scheduled for the current time" in record.message
                     for record in caplog.records
                     if record.name == "app.energy.plan_handoff"
                 ):
@@ -308,7 +309,7 @@ async def test_factory_default_off_handoff_logs_slots_without_commanding(
             )
             async with asyncio.timeout(1.0):
                 while not any(
-                    "would offer charge" in record.message
+                    "Charging-plan preview for inverter main: grid charging" in record.message
                     for record in caplog.records
                     if record.name == "app.energy.plan_handoff"
                 ):

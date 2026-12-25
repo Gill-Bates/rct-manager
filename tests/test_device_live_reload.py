@@ -2,6 +2,7 @@
 #
 # tests/test_device_live_reload.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Device/inverter list live-reload: PUT /admin/api/settings with a changed devices list applies
@@ -17,8 +18,8 @@ import pytest
 
 from app.admin.battery_diagnostics import BatteryDiagnosticsRecorder
 from app.admin.store import AdminStore
-from app.config import DeviceEntry
-from app.errors import UnknownDevice
+from app.core.config import DeviceEntry
+from app.core.errors import UnknownDevice
 from app.gateway.base import DeviceState
 from app.security.tokens import TokenStore
 from app.transport.endpoint import EndpointState

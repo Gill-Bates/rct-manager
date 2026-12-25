@@ -2,6 +2,7 @@
 #
 # app/optimizer/service.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The planning service: wire the forecast sources to the optimizer and serve the current plan.
@@ -33,7 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
-from app.clock import Clock
+from app.core.clock import Clock
 from app.dispatch.battery_facts import (
     VerifiedCapacityPort,
     resolve_battery_facts,

@@ -2,6 +2,7 @@
 #
 # app/api/routers/catalog.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Catalog endpoints: metric list and configured devices (Requirement 10.2, 10.5)."""

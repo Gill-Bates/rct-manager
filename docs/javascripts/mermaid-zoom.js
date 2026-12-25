@@ -1,9 +1,10 @@
 //
 // docs/javascripts/mermaid-zoom.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
-/* Click-to-enlarge lightbox for Mermaid diagrams (Material for MkDocs). */
+/* Click-to-enlarge lightbox for Mermaid diagrams (Zensical). */
 (function () {
     "use strict";
 

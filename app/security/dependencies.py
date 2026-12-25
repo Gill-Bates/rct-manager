@@ -2,6 +2,7 @@
 #
 # app/security/dependencies.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Authorization dependencies: ``require_read``, ``require_write``, ``require_vendor`` (Requirement 12, 30.6).
@@ -15,8 +16,8 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from app.config import TokenRole
-from app.errors import AuthenticationError, InsufficientScope, NotFound, WriteDisabled
+from app.core.config import TokenRole
+from app.core.errors import AuthenticationError, InsufficientScope, NotFound, WriteDisabled
 from app.security.client_ip import ClientIpResolver
 from app.security.ratelimit import RateLimiter, caller_key
 from app.security.tokens import Principal, TokenStore

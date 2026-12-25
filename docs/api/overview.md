@@ -6,18 +6,32 @@ details (`application/problem+json`, see [Errors](errors.md)). Every response, i
 
 ## Authentication
 
-Send `Authorization: Bearer <token>` on every request except `GET /health`; see
-[Authentication](../configuration/authentication.md).
+Public device routes use `Authorization: Bearer <token>` by default. `GET /health` is token-free;
+enabled documentation is public, and `/metrics` has its own token and trusted-peer policy. Admin
+cookie sessions do not authorize public device routes. See
+[Authentication](../configuration/authentication.md) and [Prometheus Metrics](prometheus.md).
 
 ## Interactive documentation
 
-With `DOCS_PUBLIC=true` Swagger UI (`/docs`) and the OpenAPI document (`/openapi.json`) are served
-without a token; both count against the rate limit.
+With documentation enabled (GUI **Settings**, `DOCS_PUBLIC`) Swagger UI (`/docs`) and the OpenAPI document (`/openapi.json`) are served
+without a token; both count against the rate limit. Disabling documentation returns 404 for these
+routes and their self-hosted `/docs-assets` files immediately.
+
+## Request bounds
+
+Explicit metric batches contain at most 32 distinct names; `fresh=true` batches require an explicit
+list of at most 8. The catalog's default preselected set is bounded separately at startup. Request
+bodies are limited to 512 KiB, and daily-consumption ranges to 60 inclusive days. Limits are checked
+before the associated device work. See [Endpoints](endpoints.md).
+
+Internal TSDB recording does not add a public history-query API. The metric routes return current
+readings, the consumption routes return local daily totals, and the plan route returns a read-only
+charging plan.
 
 ## Vendor-neutral contract
 
 Paths, error keys and status codes do not depend on the vendor; another adapter fills the same
-fields (port: `app/gateway/base.py`, see [Architecture](../development/architecture.md)).
+fields.
 Vendor-specific data (object ids, protocol types, frame counters, slave discovery) lives only under
 `/api/v1/vendor/rct/`.
 

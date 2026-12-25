@@ -34,7 +34,7 @@ repeating it.
 
 | Feature or assumption                                                   | Status      | Evidence and consequence                                                                                                                                    |
 | ----------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Battery dispatch write path (`write_path_convention`)                   | Per-device  | Needs the SoC strategy code, enum and bool byte widths, frame layout and apply sequence. Dispatch stays blocked until verified, except in engineering mode. |
+| Battery dispatch write path (`write_path_convention`)                   | Per-device  | Needs the SoC strategy code, SoC target unit, enum and bool byte widths, frame layout and apply sequence. Dispatch stays blocked until verified, except in engineering mode. |
 | Battery and grid power sign conventions                                 | Per-device  | Verified together with the write path; defaults are assumptions.                                                                                            |
 | Hold behaviour (`hold`)                                                 | Unverified  | Not demonstrated on the unit. The same capability gate applies. See [Battery Control](../energy/battery-control.md#hold-status).                            |
 | Export limit convention                                                 | Per-device  | Not part of the verification form; matters only with `limit_export_during_discharge` (off by default).                                                      |
@@ -94,8 +94,7 @@ Boundary 2026-10-16, `Europe/Berlin`, read-only (`tools/probe_consumption_histor
 
 The boundary point was absent in A and present in B on the repeat run of 2026-10-18; its value,
 18018.6797 Wh, matches the operator's export. This confirms the local-wall-clock query encoding on
-the tested inverter only. The production history provider already encodes local clock fields as a
-UTC-labelled query instant. See
+the tested inverter only. The service uses this encoding. See
 [Consumption](../energy/consumption.md#logger-semantics-hardware-observations) for current usage.
 
 ## Characterization run: 2026-10-17
@@ -163,7 +162,7 @@ The recording changes nothing the service plans or reports: neither the planner,
 
 The open question for the next regular BMS calibration: which value changes reproducibly at the
 calibration event and then stays stable across different SoC? Only a value with that evidence can
-become a calibration sample, in a separate change.
+become a calibration point.
 
 ### Installer-app counter comparison (this device)
 
@@ -176,7 +175,7 @@ The official RCT installer app showed on the tested inverter:
 | Battery efficiency       | 0.93          |
 | Cycles                   | 1101          |
 | Preceding Ah counter (label cropped in the screenshot; likely charged Ah) | ~19,016.32 Ah |
-| From-battery Ah (labelled "Gesamtladefluss von der Batterie")             | 18,233.95 Ah  |
+| From-battery Ah (vendor label translated: "Total charge flow from the battery") | 18,233.95 Ah |
 
 Topology: six modules, rated usable capacity 10.368 kWh.
 
@@ -227,11 +226,12 @@ read-only tool does not send. The working hypothesis about persisting subscripti
 ## Verifying a device
 
 - **Dispatch capabilities:** the service verifies each device in the background when evidence is
-  sufficient. Expert mode permits a measured override with a note; see
+  sufficient. This can write a short 0 W hold to the inverter; see
+  [Battery Control](../energy/battery-control.md#hardware-verification). Expert mode permits a measured override with a note; see
   [Battery Control](../energy/battery-control.md#expert-hardware-verification-override-admin-api).
   Verifying one device never releases another.
 - **Logger history:** run the read-only probe with the application stopped:
-  `python tools/probe_consumption_history.py --host <DEVICE_HOST> --port 8899 --pages 8`. It sends
+  `uv run --no-sync python tools/probe_consumption_history.py --host <DEVICE_HOST> --port 8899 --pages 8`. It sends
   only logger history queries (a write frame on the wire that stores nothing) and never writes the
   device address into its output.
 - **Production use:** the service is the only intended client of port 8899; see

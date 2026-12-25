@@ -2,6 +2,7 @@
 #
 # app/energy/soc_window.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The one definition of the effective SoC window shared by the executor and the planner.
@@ -12,7 +13,7 @@ Dry-Run planner must reject exactly the same targets the executor would reject, 
 window through this pure function instead of duplicating the clamp.
 """
 
-from app.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
+from app.core.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 
 
 def effective_target_window(min_soc: float, max_soc: float) -> tuple[float, float]:

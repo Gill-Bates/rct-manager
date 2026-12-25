@@ -1,6 +1,7 @@
 //
 // tests/js/admin-spot-market.test.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // Focused tests for the Spot Market tab's preview rendering and config fields. Run with Node's
@@ -83,6 +84,7 @@ function harness() {
   const document = {
     getElementById: (id) => byId.get(id) || null,
     createElement: (tag) => makeNode(tag, byId),
+    addEventListener() {}, removeEventListener() {}, hidden: false,
   };
   const context = {
     document,
@@ -94,8 +96,9 @@ function harness() {
       return n;
     },
     api: async () => ({}),
-    toast: () => { },
+    toast: () => { }, pollDelay: (delay) => delay,
     messageFrom: (e) => e.message,
+    addEventListener() {},
     providerLabel: (code) => code,
     getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
     lockFormControls: (targets) => {
@@ -300,10 +303,31 @@ test('an unavailable preview retries promptly and backs off', async () => {
   await h.context.previewSpotMarket();
   h.context.scheduleSpotMarketPreview({ immediate: true, resetRetry: false });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(delays, [5000, 10000]);
+  assert.deepEqual(delays, [15000, 5000, 15000, 10000]);
   h.context.scheduleSpotMarketPreview({ immediate: true });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(delays.at(-1), 5000, 'a user action resets the retry delay');
+});
+
+test('hidden and inactive Spot Market tabs do not schedule or request projections', async () => {
+  const h = harness();
+  const pane = h.context.element('div'); pane.id = 'energy-pane-spot-market';
+  h.context.element('div').id = 'spot-market-preview';
+  const timers = [], calls = [];
+  h.context.setTimeout = (_callback, delay) => { timers.push(delay); return timers.length; };
+  h.context.clearTimeout = () => {};
+  h.context.api = async (path) => { calls.push(path); return {}; };
+  h.context.scheduleSpotMarketPreview();
+  await h.context.previewSpotMarket();
+  assert.deepEqual(timers, []);
+  assert.deepEqual(calls, []);
+  pane.classList.add('active'); h.context.document.hidden = true;
+  h.context.scheduleSpotMarketPreview();
+  await h.context.previewSpotMarket();
+  assert.deepEqual(timers, []);
+  h.context.document.hidden = false;
+  h.context.scheduleSpotMarketPreview();
+  assert.equal(timers.length, 1);
 });
 
 test('the tomorrow-unavailable note is a warning callout with a triangle icon', () => {

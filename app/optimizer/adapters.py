@@ -2,6 +2,7 @@
 #
 # app/optimizer/adapters.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Domain adapters between persisted/local data and the pure Dry-Run optimizer.
@@ -25,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
-from app.clock import Clock
+from app.core.clock import Clock
 from app.optimizer.adaptive import (
     METHOD_ADAPTIVE,
     AdaptiveAnalysis,
@@ -106,7 +107,7 @@ class DryRunResult:
     """
 
     status: PlanStatus
-    plan: "object | None"  # EnergyPlan, kept loose so this module needs no plan type at the boundary
+    plan: object | None  # EnergyPlan, kept loose so this module needs no plan type at the boundary
     window: ForecastWindow
     detail: str | None = None
     horizon: timedelta = timedelta(0)
@@ -114,7 +115,7 @@ class DryRunResult:
     consumption_history_available: bool | None = None
     forecast_confidence: ForecastConfidence | None = None
     # The BatteryState snapshot the plan was computed from; None while it could not be built.
-    battery_state: "BatteryState | None" = None
+    battery_state: BatteryState | None = None
 
 
 class BatteryCapacityUnavailable(Exception):

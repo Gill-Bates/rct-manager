@@ -2,6 +2,7 @@
 #
 # app/security/tokens.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Token management (Requirement 12; ASVS v5.0.0-11.3.1, v5.0.0-2.2.1)."""
@@ -9,8 +10,8 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from app.config import TokenRole
-from app.errors import AuthenticationError
+from app.core.config import TokenRole
+from app.core.errors import AuthenticationError
 from app.security.pat import pat_well_formed
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ ANONYMOUS = Principal(None, TokenRole.READ_WRITE)
 
 
 class TokenStore:
-    def __init__(self, *, auth_required: bool = True, admin_store: "AdminStore | None" = None) -> None:
+    def __init__(self, *, auth_required: bool = True, admin_store: AdminStore | None = None) -> None:
         self._auth_required = auth_required
         self._admin_store = admin_store
 

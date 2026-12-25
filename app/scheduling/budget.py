@@ -2,6 +2,7 @@
 #
 # app/scheduling/budget.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Sliding-window work budget per transport endpoint (Requirement 6.10 to 6.12)."""
@@ -10,20 +11,20 @@ import contextlib
 from collections import deque
 from collections.abc import Iterable
 
-from app.clock import Clock
+from app.core.clock import Clock
 
 
 class BudgetHandle:
     """The exact stamps one caller reserved; ``commit`` marks them spent, ``release`` gives them back."""
 
-    def __init__(self, budget: "WorkBudget", stamps: list[float]) -> None:
+    def __init__(self, budget: WorkBudget, stamps: list[float]) -> None:
         self._budget = budget
         self._stamps = stamps
 
     def __len__(self) -> int:
         return len(self._stamps)
 
-    def take(self, count: int = 1) -> "BudgetHandle":
+    def take(self, count: int = 1) -> BudgetHandle:
         """Split off ``count`` stamps into their own handle."""
         taken, self._stamps = self._stamps[:count], self._stamps[count:]
         return BudgetHandle(self._budget, taken)

@@ -2,6 +2,7 @@
 #
 # app/observability/names.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Prometheus metric names for registry metrics; formed and checked at startup (Requirement 20.10 to 20.14)."""
@@ -9,8 +10,9 @@
 import re
 from collections.abc import Iterable
 
-from app.catalog.registry import RegistryEntry
-from app.errors import ConfigError
+from gillbates_rct_protocol.catalog.registry import RegistryEntry
+
+from app.core.errors import ConfigError
 
 _PROMETHEUS_NAME = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*")
 _UNSAFE = re.compile(r"[^a-z0-9_]")

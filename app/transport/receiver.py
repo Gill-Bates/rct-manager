@@ -2,6 +2,7 @@
 #
 # app/transport/receiver.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Receive path: the sole reader of a connection and sole user of its StreamParser."""
@@ -13,8 +14,9 @@ from collections.abc import Callable
 from datetime import datetime
 from enum import StrEnum
 
-from app.protocol.stream import StreamParser
-from app.protocol.types import FrameKind
+from gillbates_rct_protocol.stream import StreamParser
+from gillbates_rct_protocol.types import FrameKind
+
 from app.transport.counters import EndpointCounters
 from app.transport.demux import Demultiplexer
 from app.transport.noise import CrcLogRateLimiter, StreamNoiseMonitor

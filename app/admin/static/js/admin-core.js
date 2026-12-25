@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-core.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -124,7 +125,10 @@ function confirmAction({ title, message, confirmLabel, danger = false }) {
     let accepted = false;
     const onAccept = () => { accepted = true; modal.hide(); };
     accept.addEventListener('click', onAccept, { once: true });
-    modalElement.addEventListener('shown.bs.modal', () => $('confirm-cancel').focus(), { once: true });
+    modalElement.addEventListener('shown.bs.modal', () => {
+      if (accepted) modal.hide();
+      else $('confirm-cancel').focus();
+    }, { once: true });
     modalElement.addEventListener('hidden.bs.modal', () => {
       accept.removeEventListener('click', onAccept);
       confirmOpen = false;
@@ -336,12 +340,20 @@ const events = (() => {
   // must not add a second native listener (each listener fans out over ALL handlers of that type,
   // so a duplicate would double-execute every handler). Cleared on close() so a reconnect re-binds.
   const boundTypes = new Set();
-  let source = null;
-  const open = () => {
-    if (source) return;
+   let source = null;
+   const hasHandlers = () => [...handlers.values()].some((set) => set.size > 0);
+   const open = () => {
+     if (source?.readyState === EventSource.CLOSED) close();
+     if (source || !hasHandlers()) return;
     // Same-origin request; the browser attaches the rct_admin_session cookie automatically, which
     // require_admin accepts. EventSource reconnects on its own after a transient drop.
-    source = new EventSource('/admin/api/events');
+     source = new EventSource('/admin/api/events');
+     const current = source;
+     current.addEventListener('error', () => {
+       // CONNECTING retries natively; CLOSED needs a later subscription or pageshow to reopen.
+       // No automatic retry loop: an expired session must not produce endless failed requests.
+       if (source === current && current.readyState === EventSource.CLOSED) close();
+     });
     for (const type of handlers.keys()) bind(type);
   };
   const bind = (type) => {
@@ -358,21 +370,23 @@ const events = (() => {
     on(type, handler) {
       if (!handlers.has(type)) handlers.set(type, new Set());
       handlers.get(type).add(handler);
-      if (source) bind(type);
-      else open();
+       open();
+       if (source) bind(type);
       return () => this.off(type, handler);
     },
     off(type, handler) {
       handlers.get(type)?.delete(handler);
       if ([...handlers.values()].every((set) => set.size === 0)) close();
     },
-    close,
+     close,
+     open,
   };
 })();
 // Each admin page is a full page load, so leaving the page unloads the connection; closing the
 // EventSource on pagehide releases the server-side subscriber at once. pagehide (not the native
 // leave-page event, which design rule R4 bars) is also the reliable close hook on mobile Safari.
 window.addEventListener('pagehide', () => events.close());
+window.addEventListener('pageshow', () => { if (document.visibilityState !== 'hidden') events.open(); });
 
 function submitState(form, busy) {
   form.querySelector('button[type="submit"]').disabled = busy;
@@ -536,4 +550,3 @@ async function submitPasswordChange(form) {
     submitState(form, false);
   }
 }
-

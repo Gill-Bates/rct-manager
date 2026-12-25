@@ -2,6 +2,7 @@
 #
 # tests/test_auth.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Token and PAT authentication: fail-closed default and opt-out, off-loop SQLite lookups, PAT format and storage."""
@@ -16,8 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.admin.store import AdminStore
-from app.config import TokenRole
-from app.errors import AuthenticationError
+from app.core.config import TokenRole
+from app.core.errors import AuthenticationError
 from app.security.dependencies import require_read
 from app.security.pat import PAT_PREFIX, generate_pat, pat_well_formed
 from app.security.tokens import ANONYMOUS, Principal, TokenStore

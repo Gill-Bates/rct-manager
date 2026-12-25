@@ -2,6 +2,7 @@
 #
 # tests/test_dispatch_hold.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """HOLD as a real dispatch mode, and the separation of the stop goal from the register value.

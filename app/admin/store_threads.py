@@ -2,6 +2,7 @@
 #
 # app/admin/store_threads.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Cancellation-safe store-thread tracking for background services.

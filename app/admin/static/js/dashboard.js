@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/dashboard.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 // GridStack-based layout layer for the overview page: position, size and visibility of the
@@ -102,7 +103,7 @@
         // next position makes no forward progress or would cross MAX_Y, the layout is unresolvable:
         // bail out so the caller can discard it, instead of spinning the while loop forever (JS-03).
         const nextY = blocker.y + blocker.h;
-        if (nextY <= entry.y || nextY > MAX_Y) return null;
+        if (nextY <= entry.y || nextY + entry.h > MAX_Y) return null;
         entry.y = nextY;
       }
       placed.push(entry);

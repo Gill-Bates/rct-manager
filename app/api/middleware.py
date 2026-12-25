@@ -2,6 +2,7 @@
 #
 # app/api/middleware.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Correlation id, ``Cache-Control: no-store`` and request logging (Requirement 14.8, 16.14, 25.8 to 25.11)."""

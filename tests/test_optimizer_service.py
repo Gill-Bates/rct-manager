@@ -2,6 +2,7 @@
 #
 # tests/test_optimizer_service.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Tests for the planning service: recompute loop, data age, staleness and plan expiry."""
@@ -971,7 +972,7 @@ def _runtime_with_status(state, last_success_at=None, error=None):
 
 
 def test_device_started_maps_gateway_state_to_readiness() -> None:
-    from app.errors import UnknownDevice
+    from app.core.errors import UnknownDevice
     from app.gateway.base import DeviceState
     from app.optimizer.runtime_sources import _device_started
 

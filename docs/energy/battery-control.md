@@ -29,8 +29,8 @@ flowchart LR
 
 Off is the factory and default Energy Manager state; an inverter without a stored mode is Off. While
 every inverter is Off, Energy Manager forecast refresh (spot market and weather) and charging-plan
-computation are suspended. Stored configuration and forecast/history data remain intact. Shared
-forecast refresh remains active while at least one inverter is Manual or External. General inverter
+computation are suspended. Stored configuration and forecast/history data remain intact. Spot prices
+and the solar forecast are fetched only while at least one inverter is Manual. General inverter
 telemetry, the transport and the consumption history keep running in every mode.
 
 Who may call what, per mode:
@@ -43,16 +43,18 @@ Who may call what, per mode:
 
 - In the admin GUI the Charge, Keep idle and Discharge buttons are disabled while the inverter is Off;
   the backend refuses the same calls with 409 `energy_manager_off`. The mode selection stays usable.
-- Reading the status (`GET .../energy`) works in every mode, with a session or a token.
+- Reading the status (`GET .../energy`) works in every mode. The admin route accepts a session or
+  read/write PAT; the public route requires a read/write token and enabled write support.
 - The mode can only be changed in the admin GUI (`PUT /admin/api/energy/devices/{id}/mode`, session and
   CSRF; a token gets 403). Changing the mode to Off, or between Manual and External, first hands the
   inverter back to its previous settings, so an operation started under one mode never outlives it.
 - Selecting Off also sets and verifies the inverter's Internal SoC strategy. If that cannot be
   confirmed, the mode stays Manual or External and the UI reports the error. Internal lets the
   inverter choose its own charge power; Off does not request maximum charging power.
-- The expert endpoint `POST /api/v1/devices/{id}/battery/dispatch` is independent of the mode.
-  External is therefore **not** the only API path to the battery; it is the one for an app that uses
-  the business actions (`charge`, `hold`, ...) while the operator keeps the on/off decision.
+- Low-level `POST` and `DELETE /api/v1/devices/{id}/battery/dispatch` are allowed only in mode Off.
+  Manual and External reject them with `409 dispatch_register_locked`, so a raw dispatch cannot
+  replace or stop a command owned by the Energy Manager. Reading dispatch status remains allowed.
+  External is the public API path for business actions (`charge`, `hold`, `auto`, ...).
 
 ### Switching on
 
@@ -65,8 +67,10 @@ Selecting Manual or External needs:
 
 1. Write access on (otherwise 409 `energy_write_support_required`; the GUI points to the Inverters
    page).
-2. Power limits.
-3. The hardware-verification gate.
+2. Power limits (3 kW each way applies if none are configured).
+
+Selecting a mode does not verify hardware. Charge, discharge and hold remain blocked until their
+required capabilities are verified or the device's engineering mode permits the operation.
 
 Selecting Manual or External adds the four dispatch register approvals to the write allowlist if
 missing (never removes any), which also opens them to the generic `PUT /api/v1/devices/{id}/metrics`.
@@ -115,6 +119,10 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 - `auto` replays the captured pre-dispatch registers. If that cannot be confirmed, the answer is 409
   `dispatch_restore_required`; repeating `auto` is the retry.
 
+`auto` keeps the sender restriction of the current mode: the admin session in Manual, the public API
+in External. It does not require new capability evidence, but it is not an authorization bypass and
+does not change the operating mode.
+
 ### Write access toggle
 
 Switching "Write access" on the **Inverters** page is live (no restart): off refuses writes, sets
@@ -127,7 +135,8 @@ retry continues.
 `readings` carries `battery_soc_percent`, `grid_power_w` (positive = import), `pv_power_w`,
 `house_load_w` and `battery_power_w`, each with `age_seconds` and `stale`. They come from the periodic
 read cache (periodic interval, fixed at 30 s), never from a device read, and are `null` with
-`stale: true` when unavailable. A missing reading never blocks a command.
+`stale: true` when unavailable. Status reads do not fetch missing values; dispatch separately
+validates the fresh control snapshot and the telemetry needed for the requested operation.
 
 `battery_power_w` is **measured**: positive = discharging, negative = charging. `commanded_power_w`
 and `commanded_direction` are what the last command **requested**.
@@ -155,23 +164,17 @@ it.
 effective charge power = min(requested power, configured static device limit, verified live limit)
 ```
 
-The static device limit is the verified maximum grid-charge power configured for the device; the
-inverter and its BMS keep their own internal protection regardless.
-
-The live-limit term is the **Live Charge Envelope** seam. On this build it is **wired but
-unconditionally inert**: the RCT producer always reports "no live limit", so the configured static
-limit alone governs. A live limit constrains dispatch only once a real per-device hardware
-verification contract exists for its register; no value is derived or invented, and a missing, stale
-or unverified limit always falls back to the static bound. Once a verified producer is attached, a
-live limit older than a conservative freshness bound is ignored too.
+The static device limit is the maximum grid-charge power configured for the device. Without a
+configured limit, **3 kW** applies for charging and discharging. The inverter and its BMS keep their
+own internal protection regardless. This version reports no live limit, so the static limit governs.
 
 ## Capability gates and evidence
 
-The hardware-specific parts of battery dispatch (the external-control strategy code and the sign
-conventions for battery power and grid power) are not configured through the environment. They are
-**per-device capabilities**, persisted in the dispatch database and set through the admin dispatch
-API (`/admin/api/dispatch/...`, not part of the public contract). Current verification status per
-feature: [Hardware Verification](../reference/hardware-verification.md).
+The hardware-specific parts of battery dispatch (external-control strategy code, sign conventions
+for battery and grid power, SoC target unit) are not configured through the environment. They are
+**per-device capabilities**, set through the admin dispatch API (`/admin/api/dispatch/...`, not part
+of the public contract). Current status per feature:
+[Hardware Verification](../reference/hardware-verification.md).
 
 - **Shipping state is `unverified`.** A fresh database ships every capability as `unverified` with
   assumption defaults the adapter works with (for example `battery_discharge_positive = true`,
@@ -196,15 +199,14 @@ feature: [Hardware Verification](../reference/hardware-verification.md).
 
 ### Evidence fields per capability
 
-Each capability row carries only the evidence that governs it. The dispatch adapter reads every
-evidence field from exactly one capability, so `GET .../capabilities` reports it on that row only and
-`null` on all others. `null` means "not applicable to this capability", never "unset".
+`GET .../capabilities` reports each evidence field only on the capability it governs and `null` on
+all others. `null` means "not applicable to this capability", never "unset".
 
 | Capability                      | Evidence field                                                                                                               |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `battery_power_sign_convention` | `battery_discharge_positive`                                                                                                 |
 | `grid_power_sign_convention`    | `grid_import_positive`                                                                                                       |
-| `write_path_convention`         | `soc_strategy_external_code`, `enum_byte_width`, `bool_byte_width`, `write_frame_layout_verified`, `apply_sequence_verified` |
+| `write_path_convention`         | `soc_strategy_external_code`, `enum_byte_width`, `bool_byte_width`, `write_frame_layout_verified`, `apply_sequence_verified`, `soc_target_unit` |
 | `export_limit_convention`       | `export_limit_zero_blocks_export`                                                                                            |
 
 `note` is the exception: every capability may carry one.
@@ -218,35 +220,54 @@ evidence field from exactly one capability, so `GET .../capabilities` reports it
   interpretable together with `note`, so setting `write_path_convention` to `verified` is refused with
   `400` unless the `PUT` supplies a non-empty `note` (hardware model, firmware, what was observed).
 
-## Expert hardware verification override (admin API)
+## Hardware verification
 
-The form uses two session-guarded admin endpoints (CSRF header required, not part of the public API):
+The application verifies each inverter automatically in the background and retries an inconclusive
+check without granting anything.
+
+!!! warning "The automatic check writes to the inverter"
+    As soon as write access is on, the four dispatch registers are approved, power limits exist and no
+    battery operation runs, the check can command a short **0 W hold** (grid charging off), read the
+    registers back and restore the previous state. This does not depend on the operating mode. It only
+    runs while the latest heartbeat is successful and the battery is visibly charging or discharging
+    (at least 150 W). To stop it, turn write
+    access off, or use **Revoke verification**, which pauses automatic verification for that inverter.
+
+Automatic verification, assistant start/control-test/commit and Expert save/revoke share one
+per-device mutex. An assistant operation that finds another verification in progress returns 409;
+the automatic worker retries without granting a capability. The hold observation uses a monotonic
+deadline that includes device-read time. Cancellation waits for the hold's hand-back before releasing
+the mutex; a failed restore remains visible and is retried rather than reported as successful.
+
+### Expert hardware verification override (admin API)
+
+The Expert form is a targeted override with measured evidence, not a step in normal setup. It uses two
+session-guarded admin endpoints (CSRF header required, not part of the public API):
 
 | Method   | Path                                                          | Effect                                                                                                                             |
 | -------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `PUT`    | `/admin/api/energy/devices/{device_id}/hardware-verification` | Verifies `write_path_convention`, `battery_power_sign_convention` and `grid_power_sign_convention` in one transaction, all or none |
-| `DELETE` | `/admin/api/energy/devices/{device_id}/hardware-verification` | Revokes the same three; only the status changes, recorded evidence stays                                                           |
+| `DELETE` | `/admin/api/energy/devices/{device_id}/hardware-verification` | Revokes the same three; recorded evidence stays, automatic verification is paused                                                  |
 
 The `PUT` body needs `verified_device_model`, `verified_firmware`, a non-empty `note`,
-`soc_strategy_external_code` (0-255), `enum_byte_width` and `bool_byte_width` (1-4), and the booleans
-`write_frame_layout_verified`, `apply_sequence_verified`, `battery_discharge_positive` and
-`grid_import_positive`. Both verification flags must be `true`, otherwise the answer is `400`. A
-running operation of the device answers `409 dispatch_capability_conflict`. Both calls return the admin
-device status, whose capability rows now also carry the two verification flags.
+`soc_strategy_external_code` (0-255), `enum_byte_width` and `bool_byte_width` (1-4),
+`soc_target_unit` (`ratio` or `percent`), and the booleans `write_frame_layout_verified`,
+`apply_sequence_verified`, `battery_discharge_positive` and `grid_import_positive`. Both verification
+flags must be `true`, otherwise the answer is `400`. A running operation of the device answers
+`409 dispatch_capability_conflict`.
 
-The `note` documents the write path only. A note already stored on one of the two sign records is
-carried over unchanged, because this form has no input field for it. The form covers the write path
-and both sign conventions only; `export_limit_convention` cannot be set there and matters only with
-`limit_export_during_discharge`, which is off by default.
+The Expert form requires an explicit measured **SoC target unit**: ratio (0 to 1) or percent (0 to
+100). It prefills only a stored unit, never guesses one. Missing or invalid units are rejected with
+422. This controls the inverter register encoding; public `target_soc_percent` remains in percent.
 
-The application verifies each inverter in the background when the required measurements and safe
-conditions are available. It retries an inconclusive check without granting an unverified capability.
-The Expert form is a targeted override with measured evidence, not a step in normal setup. The
-operator's internal hardware verification plan and filled-in sheets are not part of this site.
+The `note` documents the write path only; an existing sign-record note is kept only when it has no
+hardware identity or matches the newly verified model and firmware. The form
+cannot set `export_limit_convention`, which matters only with `limit_export_during_discharge` (off by
+default).
 
 ## Hold status
 
-`hold` has not been demonstrated on this unit and ships behind the same per-device capability gate as
+`hold` has not been demonstrated on a reference unit and ships behind the same per-device capability gate as
 every other mode; see [Hardware Verification](../reference/hardware-verification.md). A verification
 run must show roughly 0 W battery power within one control cycle, a setpoint that stays 0 W for the
 full TTL, a clean `auto` return, and no grid charging.
@@ -256,9 +277,8 @@ full TTL, a clean `auto` return, and no grid charging.
 The dashboard shows the full live energy-flow graphic (PV, grid, battery, house). The Energy Manager
 shows a compact grid, house and battery view beside the controls when space allows. Both use measured,
 sign-normalized readings. The dashboard refreshes approximately every 10 s; the Energy Manager page
-polls every 3 s; while write support is off the energy device list answers the expected 503 (logged at
-DEBUG) and the page polls every 30 s until the next success. An inverter that does not answer is listed
-by its configured host.
+every 3 s (every 30 s while write access is off). An inverter that does not answer is listed by its
+configured host.
 
 The Energy Manager exposes its operating mode separately from its command state:
 
@@ -301,7 +321,7 @@ shows "Manual battery control requires write support to be enabled." instead of 
 
 ## Upgrade note
 
-The dispatch store adds its Energy Manager tables on first start (schema 3) and the operating mode in
-schema 4. On the first start a stored `armed=true` becomes mode `manual` and `armed=false` becomes
+The dispatch database is migrated on first start (schema 3, then 4 for the operating mode). On that
+first start a stored `armed=true` becomes mode `manual` and `armed=false` becomes
 `off`. An older build rejects the migrated database; restore a backup to go back. Back up the dispatch
 database together with `HMAC_SECRET`, like `data/rct.db`.

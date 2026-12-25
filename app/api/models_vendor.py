@@ -2,15 +2,16 @@
 #
 # app/api/models_vendor.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Models of the vendor-specific diagnostic area; deliberately separate from ``models.py`` (Requirement 30.10)."""
 
 from datetime import datetime
 
+from gillbates_rct_protocol.types import DataType
 from pydantic import BaseModel
 
-from app.protocol.types import DataType
 from app.transport.endpoint import LockReason
 
 

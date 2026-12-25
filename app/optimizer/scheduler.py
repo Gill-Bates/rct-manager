@@ -2,13 +2,14 @@
 #
 # app/optimizer/scheduler.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """In-memory plan storage and lookup, deliberately without any execution behavior."""
 
 from datetime import datetime
 
-from app.clock import Clock, SystemClock
+from app.core.clock import Clock, SystemClock
 from app.optimizer.models import EnergyPlan, EnergyPlanSlot, _require_aware
 
 
@@ -16,7 +17,7 @@ class InMemoryPlanScheduler:
     """Store one non-expired plan and report the slot covering an instant.
 
     This class manages data only. It has no timer, no persistence, and no path to a battery action.
-    One injected :class:`~app.clock.Clock` is the single time source for the whole plan lifecycle:
+    One injected :class:`~app.core.clock.Clock` is the single time source for the whole plan lifecycle:
     ``set_plan`` and ``current_plan`` read it for expiry, and ``active_slot`` takes the same instant
     explicitly. There is no direct wall-clock access, so a deterministic clock drives it end to end.
     """

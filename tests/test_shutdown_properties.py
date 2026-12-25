@@ -2,6 +2,7 @@
 #
 # tests/test_shutdown_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Property 16: the shutdown deadline is one overall deadline."""
@@ -10,13 +11,13 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.config import DeviceKey, EndpointKey
-from app.errors import DeviceApiError
-from app.protocol.frames import Frame
-from app.protocol.types import Command
+from app.core.config import DeviceKey, EndpointKey
+from app.core.errors import DeviceApiError
 from app.scheduling.periodic import PeriodicManager
 from app.scheduling.serializer import AccessSerializer
 from app.scheduling.shutdown import ShutdownCoordinator, ShutdownPhase

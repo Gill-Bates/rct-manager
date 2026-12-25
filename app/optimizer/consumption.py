@@ -2,6 +2,7 @@
 #
 # app/optimizer/consumption.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Household-consumption forecasts: measured history plus an optional deterministic baseline.
@@ -9,7 +10,7 @@
 This module turns the already-received ``household_load_power`` samples (power in watts, with a
 measurement instant) into fixed 15-minute energy buckets, and reads those buckets back into a
 :class:`~app.optimizer.models.ConsumptionForecast`. It depends only on the pure optimizer models,
-``app.clock`` and the standard library; it never imports the gateway, dispatch, or admin store, so
+``app.core.clock`` and the standard library; it never imports the gateway, dispatch, or admin store, so
 the pure planning boundary stays intact. The concrete persistence adapter that owns a store lives
 in ``app.optimizer.adapters``.
 

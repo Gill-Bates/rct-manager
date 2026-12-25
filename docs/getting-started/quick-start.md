@@ -2,17 +2,21 @@
 
 ## Prerequisites
 
-- Python 3.13 or newer (or Docker, see [Docker](docker.md)).
+- Python 3.14 or newer (or Docker, see [Docker](docker.md)).
 - Network access to the inverter's TCP port 8899.
 - The packaged protocol catalog (installed with the application).
 
 ## Install
 
+The `gillbates-*` packages are fetched from the private repository
+`Gill-Bates/python-libraries`, so installing needs `git` with read access to it (for example
+`gh auth setup-git`) and [uv](https://docs.astral.sh/uv/):
+
 ```sh
-python -m pip install -e '.[dev]'
+uv sync --extra dev
 ```
 
-`python -m pip install -e .` installs the runtime dependencies only.
+Plain `uv sync` installs the runtime dependencies only.
 
 ## Configure
 
@@ -23,8 +27,8 @@ cp settings.env.example settings.env
 ```
 
 The file holds only start parameters (`HMAC_SECRET`, `BIND_ADDRESS`, `BIND_PORT`,
-`ALLOW_NON_LOOPBACK_BIND`, optionally `ADMIN_DB_PATH`); devices, authentication, API tokens, logging
-and export are set in the admin GUI. Docker needs a stable random `HMAC_SECRET`
+`ALLOW_NON_LOOPBACK_BIND`, optionally `ADMIN_DB_PATH` and `LOG_LEVEL`); devices, authentication,
+API tokens and metrics storage/export are set in the admin GUI. Docker needs a stable random `HMAC_SECRET`
 (`openssl rand -base64 32`) before starting; a local start generates it in `settings.env` if absent.
 
 `settings.env` at the project root is read automatically; `--env-file` selects another file and
@@ -32,14 +36,17 @@ environment variables take precedence. See [Environment Variables](../configurat
 
 ## Administration and tokens
 
-Open `http://127.0.0.1:8000/` after starting the server. The first start prints a boxed
-`FIRST START` block with the one-time `admin` password (see
+Open `http://127.0.0.1:8000/` after starting the server. Until changed, each start prints a boxed
+`FIRST START` block with a newly generated `admin` password (see
 [Authentication](../configuration/authentication.md#administration-login)). The first login requires
 a new password (at least 8 characters) before other pages become accessible.
 
-Until it is changed, the service is idle: HTTP server and GUI are reachable, while periodic reads,
-heartbeat polling, metric collection and the InfluxDB/QuestDB export stay stopped (warning
-`Initial admin password not changed yet: ... paused ...`). They start automatically after the
+Then accept the usage notice (**Enduser Agreement**) in the GUI. Until you do, the administration
+API refuses requests, including those with a personal access token.
+
+Until the password is changed, the service is idle: HTTP server and GUI are reachable, while periodic reads,
+heartbeat polling, metric collection and local recording/external export stay stopped (warning
+`Initial admin password not changed yet! ...`). They start automatically after the
 change, without a restart.
 
 Create a PAT on **API tokens** and copy it to your API client; the secret is shown only once. API
@@ -48,14 +55,14 @@ authentication is enabled by default even before a PAT exists.
 ## Add an inverter
 
 On the **Overview** page choose **Add inverter** in the Inverters card and enter the inverter's host
-name or IP address (port 8899). **Apply changes** connects without a restart; the service assigns the
+name or IP address (port 8899). **Add inverter** saves and connects without a restart; the service assigns the
 device id (`main`, then `inverter-2`, ...). See [Devices](configuration.md#devices).
 
 ## Validate and start
 
 ```sh
-python -m app validate     # configuration, object registry and write allowlist
-python -m app              # start the server (serve is the default mode)
+uv run --no-sync python -m app validate     # configuration, object registry and write allowlist
+uv run --no-sync python -m app              # start the server (serve is the default mode)
 ```
 
 Verify the connection:
@@ -82,7 +89,7 @@ Start with the [Energy Manager overview](../energy-manager.md); the safety gates
 | Overview       | Configurable widgets with live values (solar, house consumption, grid, battery, TSDB export), optional spot-price, day-ahead, solar-forecast and charging-schedule widgets, one card per inverter (energy-flow graphic, online and operating state) and one per battery tower; inverters are added, edited and removed in the Inverters dialog. Values are whole numbers in the browser locale's format; a missing value (not configured, unreachable, no reading yet, export off) reads `n/a` |
 | Inverters      | Write access and the writable parameters                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Energy Manager | Manual battery control (charge, keep idle, discharge) per inverter; Off returns control to the inverter's Internal strategy. Read-only day-ahead price (Spot Market) and Open-Meteo solar-forecast (Weather) previews; see [Energy Manager](../energy-manager.md) and [Charging Plan](../energy/charging-plan.md)                                                                                                                                                                              |
-| TSDB           | InfluxDB 2 / QuestDB export                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| TSDB           | Internal local history or InfluxDB 2 / QuestDB export; Settings, Caching and Log tabs                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Prometheus     | Metrics endpoint and the exposed metrics                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | API tokens     | Create and revoke personal access tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Settings       | Documentation, authentication, server, network and the admin password                                                                                                                                                                                                                                                                                                                                                                                                                          |

@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white" alt="Python 3.13+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL%202.0-green.svg" alt="License"></a>
+  <img src="https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white" alt="Python 3.14+">
   <img src="https://img.shields.io/badge/Platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey?logo=linux&logoColor=white" alt="Platform">
   <a href="https://hub.docker.com/r/giiibates/rct-manager"><img src="https://img.shields.io/docker/pulls/giiibates/rct-manager?logo=docker&label=pulls" alt="Docker Pulls"></a>
 </p>
@@ -63,9 +63,10 @@ inverter's hardware.
 - **REST API** for the full protocol catalogue with JSON responses.
   [API overview](https://gill-bates.github.io/rct-manager/api/overview/)
 - **Admin GUI and dashboard** for inverters, Energy Manager, export, API tokens and settings.
-- **Analytics:** opt-in Prometheus `/metrics` or push export to InfluxDB 2 or QuestDB, with a
+- **Metrics storage:** Internal local history (default choice), or InfluxDB 2 / QuestDB with
+  persistent outage buffers; recording/export starts disabled. Prometheus remains independent, with a
   [Grafana dashboard](grafana/dashboard_questdb.json).
-  [Push export](https://gill-bates.github.io/rct-manager/configuration/export/)
+  [Metrics storage](https://gill-bates.github.io/rct-manager/configuration/export/)
 - **Guarded access:** API tokens, separate admin sessions, writes off by default.
   [Authentication](https://gill-bates.github.io/rct-manager/configuration/authentication/)
 - **Multiple inverters** behind one API.
@@ -77,13 +78,17 @@ inverter's hardware.
 ## 🚀 Quick start
 
 ```sh
-cp settings.env.example settings.env   # set HMAC_SECRET, e.g. openssl rand -base64 32
-RCT_API_TAG=latest docker compose -f docker/compose.yaml up -d
+export HMAC_SECRET=$(openssl rand -base64 32)   # keep it: it encrypts the database
+RCT_API_TAG=latest docker compose -f docker/docker-compose.yaml up -d
 ```
 
-Open `http://127.0.0.1:8000/` and log in with the one-time `admin` password from the startup
-log. See the [Quick Start guide](https://gill-bates.github.io/rct-manager/getting-started/quick-start/)
+Open `http://127.0.0.1:8000/` and log in with the latest initial `admin` password from the startup
+log. Until changed, this password is replaced on each restart. See the [Quick Start guide](https://gill-bates.github.io/rct-manager/getting-started/quick-start/)
 for details and running without Docker.
+
+Select **Apply changes** to save edits on **Settings**. **TSDB** separates storage settings, local
+history/outage-buffer observations and activity into **Settings**, **Caching** and **Log** tabs.
+Configure server log verbosity through `LOG_LEVEL` in the environment or `settings.env`, not the GUI.
 
 > [!WARNING]
 > Reachable beyond localhost? Terminate TLS in a reverse proxy and enable "behind reverse
@@ -119,7 +124,9 @@ features: open an [issue](https://github.com/Gill-Bates/rct-manager/issues/new/c
 
 ## License
 
-Released under the [MIT License](LICENSE). Third-party components retain their
+RCT Manager is released under the [Mozilla Public License 2.0](LICENSE). The Docker image also contains
+proprietary `gillbates-*` libraries as compiled modules: personal, non-commercial use as part of the
+image is allowed, any commercial use needs prior written permission from the copyright holder. Third-party components retain their
 respective licenses.
 
 <p align="center">

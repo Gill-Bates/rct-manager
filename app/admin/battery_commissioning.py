@@ -2,6 +2,7 @@
 #
 # app/admin/battery_commissioning.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Derive each inverter's commissioning date once and persist it per inverter serial.
@@ -24,8 +25,8 @@ from typing import Protocol
 
 from app.admin.store import AdminStore
 from app.admin.store_threads import store_thread
-from app.clock import Clock
-from app.errors import DeviceApiError
+from app.core.clock import Clock
+from app.core.errors import DeviceApiError
 
 log = logging.getLogger(__name__)
 

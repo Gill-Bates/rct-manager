@@ -2,6 +2,7 @@
 #
 # tests/test_admin_ui.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Admin GUI pages: menu structure, English-only text and the About page."""
@@ -13,22 +14,25 @@ import shutil
 import subprocess
 from collections.abc import AsyncIterator
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import ValidationError
+from starlette.requests import Request
 
 from app import __version__, resolve_build
 from app.admin import updates
 from app.admin.api import _DASHBOARD_MAX_Y, _HOST, _SECRET_EDITABLE, _network_id
 from app.admin.dispatch_api import DeviceLimitsUpdate
 from app.api.app_factory import create_app
-from app.config import Settings
+from app.core.config import Settings
+from app.core.limits import MAX_POWER_W
 from app.dispatch.capabilities import CapabilityName
 from app.energy.models import EnergyMode
-from app.limits import MAX_POWER_W
 
 ADMIN_DIR = Path(__file__).resolve().parent.parent / "app" / "admin"
 
@@ -208,7 +212,7 @@ def test_energy_controls_use_server_mode_and_capability_values() -> None:
     }
 
 
-E2E_ADMIN_FLOW = Path(__file__).resolve().parent / "e2e" / "admin_flow.mjs"
+E2E_TOKENS_SPEC = Path(__file__).resolve().parent / "e2e" / "admin-tokens.spec.mjs"
 
 
 # The Swagger UI sidebar ships user-visible text too, so it is covered by the English-only check.
@@ -313,8 +317,6 @@ async def test_pages_may_probe_their_own_host_on_another_port_only(tmp_path):
             f"{client.base_url.scheme}://{client.base_url.host}:*",
         ]
         assert "default-src 'self'" in policy and "script-src 'self'" in policy
-    from types import SimpleNamespace
-
     from app.admin.ui import _page_headers
 
     for host in ("evil.example;script-src *", "a b", "", "::1;x"):
@@ -323,9 +325,48 @@ async def test_pages_may_probe_their_own_host_on_another_port_only(tmp_path):
         )
         assert "connect-src 'self';" in hostile["Content-Security-Policy"], host
     ipv6 = _page_headers(
-        SimpleNamespace(url=SimpleNamespace(hostname="::1", scheme="http"))
+        Request({"type": "http", "scheme": "http", "method": "GET", "path": "/", "headers": [(b"host", b"[::1]")]})
     )
     assert "connect-src 'self' http://[::1]:*;" in ipv6["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_page_connect_policy_uses_only_trusted_forwarded_scheme(trusted):
+    from app.admin.ui import _page_headers
+
+    app = SimpleNamespace(state=SimpleNamespace(security=SimpleNamespace(
+        client_ip=SimpleNamespace(is_trusted_peer=lambda peer: trusted)
+    )))
+    request = Request({"type": "http", "scheme": "http", "method": "GET", "path": "/",
+                       "headers": [(b"host", b"localhost:8000"), (b"x-forwarded-proto", b"https")],
+                       "client": ("127.0.0.1", 1000), "app": app})
+    policy = _page_headers(request)["Content-Security-Policy"]
+    assert f"connect-src 'self' {'https' if trusted else 'http'}://localhost:*;" in policy
+
+
+async def test_ui_page_uses_one_session_lookup_and_canonical_navigation(tmp_path, monkeypatch):
+    from app.admin import ui
+    from app.core.limits import MAX_USABLE_CAPACITY_WH
+
+    async with _logged_in(tmp_path) as client:
+        lookup = ui.admin_session
+        calls = []
+
+        def counted(request):
+            calls.append(request.url.path)
+            return lookup(request)
+
+        monkeypatch.setattr(ui, "admin_session", counted)
+        response = await client.get("/ui/energy")
+        assert response.status_code == 200
+        assert calls == ["/ui/energy"]
+        for slug, label, _icon in ui.NAV_ITEMS:
+            assert f'href="/ui/{slug}"' in response.text
+            assert label in response.text
+        assert f'max="{MAX_POWER_W / 1000}"' in response.text
+        assert f'max="{MAX_USABLE_CAPACITY_WH / 1000}"' in response.text
+        tokens = (await client.get("/ui/tokens")).text
+        assert 'colspan="7"' in tokens
 
 
 @pytest.mark.asyncio
@@ -583,7 +624,8 @@ def test_admin_card_spacing_uses_one_token_and_sibling_rule():
     assert len(re.findall(r"--rct-card-gap\s*:", css)) == 1
     assert re.search(
         r"#main-content\s+\.page-heading\s*~\s*:is\(\.card,\s*\.settings-grid,\s*"
-        r"\.energy-grid,\s*\.energy-tabs,\s*#export-actions,\s*\.prometheus-dependent-settings:not\(:empty\)\),\s*#main-content\s+\.about-top-row\s*~\s*"
+        r"\.energy-grid,\s*\.energy-tabs,\s*#export-actions,\s*#settings-actions,\s*\.prometheus-dependent-settings:not\(:empty\)\),\s*"
+        r"#tsdb-pane-settings\s*>\s*#export-actions,\s*#main-content\s+\.about-top-row\s*~\s*"
         r"\.card\s*\{\s*margin-top:\s*var\(--rct-card-gap\);\s*\}",
         css,
     )
@@ -692,11 +734,13 @@ def test_token_expiry_uses_presets_with_a_ninety_day_default():
 
 def test_token_copy_has_a_browser_regression_check_for_the_http_modal_fallback():
     """The browser test must cover the path used on a non-TLS LAN deployment, not only Clipboard API success."""
-    e2e = E2E_ADMIN_FLOW.read_text(encoding="utf-8")
-    assert "token copy icon is centred in its button" in e2e
+    e2e = E2E_TOKENS_SPEC.read_text(encoding="utf-8")
+    assert "token copy icon is centred horizontally" in e2e
+    assert "token copy icon is centred vertically" in e2e
     assert "Clipboard denied" in e2e
     assert "insideOpenModal" in e2e
-    assert "copying the PAT falls back inside the open modal and enables Done" in e2e
+    assert "the copy fallback runs inside the open modal" in e2e
+    assert "Done is enabled after copying" in e2e
 
 
 def test_parameter_action_buttons_have_touch_target_size():
@@ -766,16 +810,16 @@ def test_export_secret_is_cleared_from_the_draft_after_a_successful_save():
         in success_block
     )
     assert "settingsDraft[key] = '';" in success_block
-    assert "settingsDraft[`${key}_configured`] = true;" in success_block
+    assert "settingsDraft[`${key}_configured`] = payload[key] !== null;" in success_block
     # The snapshot is taken by the sender and lives exactly one request.
     assert (
         "for (const key of keys) if (isSecretKey(key)) sendRevisions.set(key, secretRevision.get(key) || 0);"
         in js
     )
     assert "sendRevisions.clear();" in js
-    # _configured only for a secret the server actually stored (an empty one is dropped, api.py:435).
+    # A deliberately cleared secret also needs its configured flag cleared; empty strings keep it.
     assert (
-        "return Object.keys(payload).filter((key) => isSecretKey(key) && payload[key]);"
+        "return Object.keys(payload).filter((key) => isSecretKey(key) && (payload[key] || payload[key] === null));"
         in js
     )
 
@@ -874,7 +918,7 @@ def test_tsdb_form_has_a_button_only_apply_bar_and_only_the_master_switch_autosa
     # A rejected apply keeps what was typed.
     assert "if (sectionOf(key) === 'export') continue;" in js
     # An empty secret is never sent, so a blank token keeps the stored one.
-    assert "filter((key) => !(isSecretKey(key) && !settingsDraft[key]))" in js
+    assert "filter((key) => !(isSecretKey(key) && (settingsDraft[key] === '' || settingsDraft[key] === undefined)))" in js
 
 
 def test_admin_scripts_never_open_the_native_leave_page_dialog():
@@ -938,7 +982,7 @@ def test_device_list_has_no_autosave_path():
     # Exactly one request site sends the devices key.
     assert (
         js.count("body: JSON.stringify({ devices")
-        + js.count("payload = { devices: devicesPayload(next) }")
+        + js.count("payload = { devices: devicesPayload(next), devices_before:")
         == 1
     )
     template = (TEMPLATES / "dashboard.html").read_text(encoding="utf-8")
@@ -1032,7 +1076,7 @@ def test_inverters_dialog_saves_each_add_and_delete_at_once_and_reports_inline()
 
 
 def test_questdb_username_and_password_must_be_filled_together():
-    """Regression: app/config.py's Settings._check_export rejects a PUT with exactly one of
+    """Regression: app/core/config.py's Settings._check_export rejects a PUT with exactly one of
     questdb_username/questdb_password set ("must be set together or not at all"); admin.js must
     withhold the autosave until both are filled, or both are empty, same as a required field.
     """
@@ -1154,7 +1198,8 @@ def test_the_settings_request_is_scoped_to_the_keys_it_carries():
     ]
     assert "const blocked = incompleteSections();" in keys_for
     assert "sectionOf(key)" in keys_for and "exportPayloadKeys(type)" in keys_for
-    assert "isSecretKey(key) && !settingsDraft[key]" in keys_for
+    assert "isSecretKey(key) && (settingsDraft[key] === '' || settingsDraft[key] === undefined)" in keys_for
+    assert "null explicitly clears a secret" in keys_for
     # The finally re-arms the debounce instead of recursing.
     finally_block = js[
         js.index("sendRevisions.clear();") : js.index(
@@ -1343,19 +1388,19 @@ def test_dashboard_card_trash_icon_reuses_the_modal_delete_flow():
         )
     ]
     assert "if (deviceUi.busy) return;" in handler
-    assert "await ensureDeviceDraft();" in handler
+    assert "await ensureDeviceDraft(true);" in handler
     # Mapped by the server-assigned id (card device.id === draft device_id), not a client _uid.
     assert "entry.device_id === ref.removeId" in handler
     assert "await removeDevice(device._uid, button);" in handler
-    # The lazy loader fetches settings once and mints the draft identities via adoptDevices.
+    # A removal refreshes saved settings and mints identities without losing unrelated drafts.
     loader = js[
         js.index("async function ensureDeviceDraft(") : js.index(
             "async function removeDashboardDevice("
         )
     ]
-    assert "if (Array.isArray(settingsDraft.devices)) return;" in loader
+    assert "if (!refresh && Array.isArray(settingsDraft.devices)) return;" in loader
     assert "await api('settings')" in loader
-    assert "adoptDevices(settingsDraft.devices)" in loader
+    assert "adoptDevices(structuredClone(settingsCommitted.devices || []))" in loader
     # The icon button is styled to sit in the compact header, and is NOT round (unlike .device-toggle).
     remove_css = css[
         css.index(".device-remove {") : css.index(".device-remove .material-icons")
@@ -1934,21 +1979,97 @@ def test_resolve_build_accepts_only_hex(raw, expected):
     assert resolve_build(raw) == expected
 
 
-def test_banner_shows_build_hash(monkeypatch):
+@pytest.mark.parametrize(
+    ("state", "latest", "expected"),
+    [
+        ("newer", "99.0.0", "A new version is available: v99.0.0"),
+        ("current", __version__, "Your version is up to date."),
+        ("current", "0.1.0", f"Your version (v{__version__}) is newer than the latest release."),
+        ("failed", None, None),
+    ],
+)
+def test_banner_shows_build_and_the_release_check_result(monkeypatch, capsys, state, latest, expected):
+    from gillbates_github_release_checker import ReleaseState
+
     from app.utilities import banner
 
+    calls = []
+    release_status = banner.gillbates_github_release_checker.release_status
+
+    def transport(*_):
+        if state == "failed":
+            raise OSError("GitHub unavailable")
+        return json.dumps({"tag_name": f"v{latest}"}).encode()
+
+    def status(running, repo, **_):
+        calls.append((running, repo))
+        result = release_status(running, repo, transport=transport)
+        assert result.state is ReleaseState(state)
+        return result
+
+    monkeypatch.setattr("gillbates_github_release_checker.release_status", status)
     monkeypatch.setattr(banner, "__build__", "abc1234")
-    banner.build_info.cache_clear()
+    monkeypatch.setenv("BUILD_DATE", "2026-12-25T12:00:00Z")
+    banner.print_banner()
+    out = capsys.readouterr().out
+    assert "(abc1234)" in out
+    assert "built 2026-12-25" in out
+    assert "Powerful Management tool for your RCT Inverter" in out
+    assert "\x1b[" not in out
+    if expected:
+        assert out.count(expected) == 1
+        assert out.index("built 2026-12-25") < out.index(expected)
+    else:
+        assert "Your version" not in out and "A new version" not in out
+    assert calls == [(__version__, "Gill-Bates/rct-manager")]
+
+
+def test_banner_does_not_wait_for_a_stalled_release_check(monkeypatch, capsys):
+    from gillbates_github_release_checker import ReleaseState, ReleaseStatus
+
+    from app.utilities import banner
+
+    started, release, finished = Event(), Event(), Event()
+
+    def stalled(running, repo, **_):
+        started.set()
+        try:
+            assert release.wait(2)
+            return ReleaseStatus(ReleaseState.NEWER, repo, running, "99.0.0")
+        finally:
+            finished.set()
+
+    monkeypatch.setattr("gillbates_github_release_checker.release_status", stalled)
+    monkeypatch.setattr(banner, "_RELEASE_DEADLINE", 0)
     try:
-        assert "(abc1234)" in banner.banner()
+        banner.print_banner()
+        assert started.wait(2)
+        out = capsys.readouterr().out
+        assert "Powerful Management tool for your RCT Inverter" in out
+        assert "A new version" not in out and "Your version" not in out
     finally:
-        banner.build_info.cache_clear()
+        release.set()
+        assert finished.wait(2)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError])
+def test_banner_tolerates_unwritable_stdout(monkeypatch, error):
+    from app.utilities import banner
+
+    def unwritable(*args, **kwargs):
+        raise error("stdout unavailable")
+
+    monkeypatch.setattr(banner.gillbates_logging, "print_app_banner", unwritable)
+    banner.print_banner()
 
 
 def test_manual_mode_toast_does_not_promise_control_while_the_setup_is_incomplete():
     js = _admin_js()
     assert "control stays locked until the setup steps below are complete" in js
-    assert "wanted === 'manual' && energyNeedsSetup(energyChecklist(device))" in js
+    assert "wanted === 'manual' && (result.status_available === false || energyNeedsSetup(energyChecklist(device)))" in js
+    choose = js[js.index("async function chooseMode("):js.index("async function chooseMode(") + 2500]
+    assert choose.index("await applyActionResult(result);") < choose.index("const locked =")
 
 
 def test_hardware_step_text_describes_automatic_check():
@@ -1985,11 +2106,8 @@ def test_tsdb_page_uses_the_shared_page_heading_cards_and_setting_rows():
         'class="page-heading"' in html and 'id="save-state" class="save-state' in html
     )
     assert 'class="settings-grid"' in html and "tsdb-status-badge" not in html
-    render = js[
-        js.index("function renderExportSettings(") : js.index(
-            "// Mirrors the server-side host plausibility"
-        )
-    ]
+    export = (ADMIN_DIR / "static/js/admin-settings-export.js").read_text()
+    render = export[export.index("function renderExportSettings("):]
     assert "element('h2', 'h5 mb-2', title)" in render and "'Status & Log'" in render
     assert "role', 'log'" in render and "aria-live', 'polite'" in render
     assert "Status & log" not in js

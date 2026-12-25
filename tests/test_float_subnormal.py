@@ -2,6 +2,7 @@
 #
 # tests/test_float_subnormal.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """IEEE 754 subnormal payloads retain their value and wire representation."""
@@ -11,10 +12,10 @@ import struct
 from pathlib import Path
 
 import pytest
+from gillbates_rct_protocol.types import DataType
+from gillbates_rct_protocol.values import decode_value, encode_value
 
-from app.errors import ProtocolError
-from app.protocol.types import DataType
-from app.protocol.values import decode_value, encode_value
+from app.core.errors import ProtocolError
 
 
 def _decode(raw: int) -> float:

@@ -2,6 +2,7 @@
 #
 # tests/test_characterization.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Read-only Charge Characterization: the vendor-neutral sample contract and the RCT adapter.

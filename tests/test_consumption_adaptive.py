@@ -2,6 +2,7 @@
 #
 # tests/test_consumption_adaptive.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The adaptive next-day consumption forecast: profile, low-activity phase, return and recording.

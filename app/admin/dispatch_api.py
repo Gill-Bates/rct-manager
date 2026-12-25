@@ -2,6 +2,7 @@
 #
 # app/admin/dispatch_api.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Admin API for the per-device dispatch capabilities and the engineering-mode switch (4.6).
@@ -24,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.admin.api import require_admin
+from app.core.limits import MAX_POWER_W, MAX_USABLE_CAPACITY_WH
 from app.dispatch.capabilities import (
     EXPLICIT_REQUIRED_FLAGS,
     NOTE_MAX_LENGTH,
@@ -39,7 +41,6 @@ from app.dispatch.capabilities import (
 )
 from app.dispatch.controller import CapabilityConflict
 from app.dispatch.models import DeviceLimits
-from app.limits import MAX_POWER_W, MAX_USABLE_CAPACITY_WH
 
 
 def _require_admin_read(request: Request) -> dict | None:
@@ -88,7 +89,7 @@ def _governed(record: CapabilityRecord, field_name: str):
     return getattr(record, field_name)
 
 
-def _misplaced_evidence(name: CapabilityName, body: "CapabilityUpdate") -> list[str]:
+def _misplaced_evidence(name: CapabilityName, body: CapabilityUpdate) -> list[str]:
     """Evidence fields the caller set explicitly on a capability that does not govern them.
 
     Storing such a value would echo it back from GET while the adapter ignores it entirely, so the
@@ -267,7 +268,7 @@ class CapabilityResponse(BaseModel):
     note: str | None
 
     @classmethod
-    def from_domain(cls, record: CapabilityRecord) -> "CapabilityResponse":
+    def from_domain(cls, record: CapabilityRecord) -> CapabilityResponse:
         return cls(
             device_id=record.device_id,
             name=record.name,

@@ -2,6 +2,7 @@
 #
 # tests/test_admin_design_rules_badges.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Static design rules for the admin status badges (one component, fixed tones, stable contrast).

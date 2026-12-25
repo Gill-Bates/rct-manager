@@ -2,6 +2,7 @@
 #
 # app/optimizer/models.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Validated, vendor-neutral inputs and outputs for the future energy optimizer."""
@@ -12,9 +13,9 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from itertools import pairwise
 
-from app.clock import require_aware as _require_aware
+from app.core.clock import require_aware as _require_aware
+from app.core.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.dispatch.models import check_printable_ascii
-from app.limits import TARGET_SOC_MAX_PERCENT, TARGET_SOC_MIN_PERCENT
 from app.spotmarket.models import SpotPriceSnapshot
 
 # The hard product target-SoC window is shared without importing the executor domain.

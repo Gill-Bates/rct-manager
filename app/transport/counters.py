@@ -2,6 +2,7 @@
 #
 # app/transport/counters.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Counters kept per transport endpoint (Requirement 3.12, 24.10)."""

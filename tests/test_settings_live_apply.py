@@ -2,6 +2,7 @@
 #
 # tests/test_settings_live_apply.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Every saved setting takes effect on its own: live in place, or by a debounced background re-exec."""
@@ -15,10 +16,12 @@ from types import SimpleNamespace
 import pytest
 import uvicorn
 
+import app.__main__ as entry
 from app.admin.store import AdminStore
 from app.api import server
+from app.api.app_factory import create_app
 from app.api.restart import BackgroundRestart, _current_listener_holds, in_container, probe_listener
-from app.errors import ReconfigurationBuildError
+from app.core.errors import ReconfigurationBuildError
 from tests.api_helpers import admin_session_headers, make_settings, running_app
 
 PASSWORD = "a much stronger password"
@@ -60,25 +63,57 @@ async def _put(h, headers, body):
     return await h.client.put("/admin/api/settings", headers=headers, json=body)
 
 
-async def test_log_level_applies_to_the_running_logger_and_survives_a_failed_save(tmp_path):
+async def test_log_level_is_environment_only_and_rejected_by_settings_api(tmp_path):
     async with _admin(tmp_path) as (h, headers):
-        level = (await _put(h, headers, {"log_level": "DEBUG"})).json()
-        assert level["applying"] is False and "restart_required" not in level
-        assert logging.getLogger().level == logging.DEBUG
-        assert h.app.state.runtime.settings.log_level == "DEBUG"
-        bad = await _put(h, headers, {"log_level": "LOUD"})
-        assert bad.status_code == 400
-        assert logging.getLogger().level == logging.DEBUG  # the old config keeps running
+        previous = logging.getLogger().level
+        view = (await h.client.get("/admin/api/settings")).json()
+        assert "log_level" not in view["settings"]
+        assert "log_level" not in view["live"]
+        for level in ("DEBUG", "INFO", "WARNING", "ERROR", "LOUD"):
+            rejected = await _put(h, headers, {"log_level": level})
+            assert rejected.status_code == 400
+        assert logging.getLogger().level == previous
+        assert h.app.state.runtime.settings.log_level == "INFO"
+        assert "log_level" not in h.app.state.admin_store.get("operator_settings")
 
 
-async def test_concurrent_log_level_saves_end_in_one_consistent_state(tmp_path):
+def test_environment_log_level_wins_over_file_and_saved_gui_value(tmp_path, monkeypatch):
+    env_file = tmp_path / "settings.env"
+    env_file.write_text("LOG_LEVEL=WARNING\n")
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
+    monkeypatch.setenv("HMAC_SECRET", "s" * 48)
+    monkeypatch.setenv("ADMIN_DB_PATH", str(tmp_path / "rct.db"))
+    store = AdminStore(tmp_path / "rct.db", "s" * 48)
+    store.initialize()
+    store.put("operator_settings", {"log_level": "INVALID", "docs_public": True})
+    store.close()
+
+    settings = entry._load(env_file)
+    assert settings.log_level == "ERROR"
+    app = create_app(settings)
+    assert app.state.runtime.settings.log_level == "ERROR"
+    assert logging.getLogger().level == logging.ERROR
+    assert app.state.runtime.settings.docs_public is True
+    assert "log_level" not in app.state.admin_store.get("operator_settings")
+    app.state.admin_store.close()
+
+    monkeypatch.delenv("LOG_LEVEL")
+    assert entry._load(env_file).log_level == "WARNING"
+    env_file.write_text("")
+    assert entry._load(env_file).log_level == "INFO"
+
+
+async def test_saving_other_settings_cannot_reapply_a_stored_log_level(tmp_path):
     async with _admin(tmp_path) as (h, headers):
-        levels = ["DEBUG", "INFO", "WARNING", "ERROR"] * 3
-        responses = await asyncio.gather(*(_put(h, headers, {"log_level": value}) for value in levels))
-        assert {r.status_code for r in responses} == {200}
-        desired = h.app.state.admin_desired_settings.log_level
-        assert h.app.state.runtime.settings.log_level == desired
-        assert logging.getLevelName(logging.getLogger().level) == desired
+        saved = h.app.state.admin_store.get("operator_settings")
+        h.app.state.admin_store.put("operator_settings", {**saved, "log_level": "DEBUG"})
+        previous = logging.getLogger().level
+        response = await _put(h, headers, {"docs_public": True})
+        assert response.status_code == 200
+        assert h.app.state.runtime.settings.log_level == "INFO"
+        assert h.app.state.admin_desired_settings.log_level == "INFO"
+        assert logging.getLogger().level == previous
+        assert "log_level" not in h.app.state.admin_store.get("operator_settings")
 
 
 async def test_proxy_trust_swaps_the_client_ip_resolver_atomically(tmp_path):
@@ -126,6 +161,79 @@ async def test_changed_metric_selection_rebuilds_collection_and_failure_restores
         assert h.app.state.admin_store.get("exposed_names") == wanted  # saved back: store matches collector
 
 
+async def test_failed_write_enable_still_applies_export_and_device_changes(tmp_path, monkeypatch):
+    from app.admin import api
+    from app.core.errors import ConfigError
+
+    async with _admin(tmp_path) as (h, headers):
+        calls = []
+
+        def failed_enable(*args):
+            raise ConfigError("bad allowlist")
+
+        monkeypatch.setattr(api, "_enable_write_support", failed_enable)
+        monkeypatch.setattr(api, "_restart_export", lambda request: calls.append("export"))
+        monkeypatch.setattr(api, "_reconfigure_devices", lambda *args: calls.append("devices"))
+        response = await _put(h, headers, {"enable_write_support": True, "db_type": "questdb",
+                                           "questdb_hostname": "localhost", "devices": []})
+        assert response.status_code == 409
+        assert calls == ["export", "devices"]
+        assert h.app.state.runtime.settings.enable_write_support is False
+        assert h.app.state.admin_desired_settings.db_type == "questdb"
+
+
+async def test_stale_inverter_snapshot_cannot_overwrite_another_change(tmp_path, monkeypatch):
+    from app.admin import api
+
+    async with _admin(tmp_path) as (h, headers):
+        monkeypatch.setattr(api, "_reconfigure_devices", lambda *args: None)
+        before = (await h.client.get("/admin/api/settings")).json()["settings"]["devices"]
+        added = {"device_id": "other", "host": "192.0.2.50", "port": 8899}
+        first = await _put(h, headers, {"devices": [*before, added], "devices_before": before})
+        assert first.status_code == 200
+        assert "devices_before" not in h.app.state.admin_store.get("operator_settings")
+        stale = await _put(h, headers, {"devices": [], "devices_before": before})
+        assert stale.status_code == 409
+        assert h.app.state.admin_desired_settings.devices[-1].device_id == "other"
+        current = first.json()["settings"]["devices"]
+        accepted = await _put(h, headers, {"devices": [added], "devices_before": current})
+        assert accepted.status_code == 200
+
+
+async def test_late_rejected_metric_selection_restores_the_previous_selection(tmp_path, monkeypatch):
+    from app.admin import api
+
+    async with _admin(tmp_path) as (h, headers):
+        original = h.app.state.admin_store.get("exposed_names")
+        if original is None:
+            original = (await h.client.get("/admin/api/parameters")).json()["exposed_names"]
+        entered, release, reverted = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def rejected():
+            entered.set()
+            await release.wait()
+            raise ReconfigurationBuildError("bad selection")
+
+        h.app.state.reconfigure_devices = rejected
+        monkeypatch.setattr(api, "_RECONFIGURE_TIMEOUT_SECONDS", 0.02)
+        response = await h.client.put("/admin/api/parameters", headers=headers,
+                                      json={"exposed_names": [], "write_names": []})
+        assert response.status_code == 504
+        await entered.wait()
+        store = h.app.state.admin_store
+        put = store.put
+
+        def observe_put(key, value):
+            put(key, value)
+            if key == "exposed_names" and value == original:
+                h.app.state.loop.call_soon_threadsafe(reverted.set)
+
+        monkeypatch.setattr(store, "put", observe_put)
+        release.set()
+        await asyncio.wait_for(reverted.wait(), 5)
+        assert store.get("exposed_names") == original
+
+
 async def test_listener_change_restarts_once_in_the_background(tmp_path):
     async with _admin(tmp_path) as (h, headers):
         calls: list[str] = []
@@ -144,9 +252,20 @@ async def test_only_listener_settings_trigger_a_restart(tmp_path):
     async with _admin(tmp_path) as (h, headers):
         calls: list[str] = []
         _fake_restarter(h.app, calls, debounce=0.05)
-        for body in ({"log_level": "WARNING"}, {"docs_public": False}, {"trusted_proxies": ["192.0.2.0/24"]}):
+        for body in ({"docs_public": False}, {"trusted_proxies": ["192.0.2.0/24"]}):
             response = await _put(h, headers, body)
             assert response.status_code == 200 and response.json()["applying"] is False
+        await asyncio.sleep(0.3)
+        assert calls == []
+
+
+async def test_outbound_tsdb_changes_never_restart(tmp_path):
+    async with _admin(tmp_path) as (h, headers):
+        calls: list[str] = []
+        _fake_restarter(h.app, calls, debounce=0.05)
+        body = {"db_type": "questdb", "questdb_hostname": "localhost"}
+        assert (await _put(h, headers, body)).json()["applying"] is False
+        assert (await _put(h, headers, {"db_type": None})).json()["applying"] is False
         await asyncio.sleep(0.3)
         assert calls == []
 
@@ -217,6 +336,35 @@ def test_current_listener_holds_only_a_covering_bind():
     assert _current_listener_holds("192.168.1.5", "127.0.0.1", port_unchanged=True) is False
     # A changed port is never covered by the current listener.
     assert _current_listener_holds("127.0.0.1", "127.0.0.1", port_unchanged=False) is False
+    assert _current_listener_holds("127.0.0.1", "::", port_unchanged=True) is False
+
+
+def test_wildcard_probe_does_not_hide_a_foreign_listener_on_another_address():
+    with socket.socket() as own, socket.socket() as foreign:
+        own.bind(("127.0.0.1", 0))
+        own.listen()
+        port = own.getsockname()[1]
+        foreign.bind(("127.0.0.2", port))
+        foreign.listen()
+        assert probe_listener("0.0.0.0", port, port_unchanged=True, current_address="127.0.0.1") is not None
+
+
+async def test_restart_guard_clamps_a_backwards_wall_clock(monkeypatch):
+    loop = asyncio.get_running_loop()
+    delays = []
+    original = loop.call_later
+
+    def call_later(delay, callback, *args, **kwargs):
+        delays.append(delay)
+        return original(delay, callback, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "call_later", call_later)
+    restart = BackgroundRestart(lambda: None, last_restart=1000, wall_clock=lambda: 100, min_interval=30)
+    try:
+        restart._arm("listener")
+        assert delays == [30]
+    finally:
+        restart.cancel()
 
 
 async def test_background_restart_keeps_a_minimum_distance_after_a_restart():

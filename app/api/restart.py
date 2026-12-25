@@ -2,6 +2,7 @@
 #
 # app/api/restart.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Debounced, loop-guarded background restart for settings that cannot be applied in place.
@@ -14,6 +15,7 @@ is replaced. The PID, and therefore a container's PID 1 and a systemd unit's mai
 
 import asyncio
 import contextlib
+import errno
 import inspect
 import logging
 import os
@@ -88,22 +90,24 @@ class BackgroundRestart:
         self._wall_clock = wall_clock
         self._handle: asyncio.TimerHandle | None = None
         self._task: asyncio.Task[None] | None = None
+        self._cancelled = False
         self.fired = False
 
     def request(self, reason: str, loop: asyncio.AbstractEventLoop | None) -> bool:
         """Thread-safe. Arms (or re-arms) the timer; False when no loop is available."""
-        if loop is None or loop.is_closed():
+        if self._cancelled or loop is None or loop.is_closed():
             return False
         loop.call_soon_threadsafe(self._arm, reason)
         return True
 
     def _arm(self, reason: str) -> None:
-        if self.fired:
+        if self._cancelled or self.fired:
             return
         if self._handle is not None:
             self._handle.cancel()
         # A restart right after a restart would be a loop: wait out the minimum distance instead.
-        guard = self._last_restart + self._min_interval - self._wall_clock()
+        elapsed = max(0.0, self._wall_clock() - self._last_restart)
+        guard = self._min_interval - elapsed
         delay = max(self._debounce, guard)
         log.info("Background restart scheduled in %.1f s: %s", delay, reason)
         loop = asyncio.get_running_loop()
@@ -111,10 +115,12 @@ class BackgroundRestart:
 
     def _start(self) -> None:
         self._handle = None
+        if self._cancelled:
+            return
         self._task = asyncio.get_running_loop().create_task(self._run())
 
     async def _run(self) -> None:
-        if self.fired:
+        if self._cancelled or self.fired:
             return
         if not self._needed():
             log.info("Background restart skipped: the running listener already matches the settings")
@@ -129,10 +135,15 @@ class BackgroundRestart:
             log.exception("Background restart failed; the service keeps running with its current listener")
 
     def cancel(self) -> None:
+        self._cancelled = True
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
-        if self._task is not None and not self._task.done():
+        if (
+            self._task is not None
+            and not self._task.done()
+            and self._task is not asyncio.current_task(loop=self._task.get_loop())
+        ):
             self._task.cancel()
 
 
@@ -152,7 +163,7 @@ def _current_listener_holds(address: str, current_address: str | None, *, port_u
         current_ip = ip_address(current_address)
     except ValueError:
         return False
-    return new_ip == current_ip or current_ip.is_unspecified  # 0.0.0.0 / :: covers the whole port
+    return new_ip.version == current_ip.version and (new_ip == current_ip or current_ip.is_unspecified)
 
 
 def probe_listener(
@@ -176,7 +187,7 @@ def probe_listener(
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((address, port))
     except OSError as exc:
-        if exc.errno == 98 and _current_listener_holds(  # EADDRINUSE
+        if exc.errno == errno.EADDRINUSE and _current_listener_holds(
             address, current_address, port_unchanged=port_unchanged
         ):
             return None

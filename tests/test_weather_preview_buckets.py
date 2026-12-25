@@ -2,6 +2,7 @@
 #
 # tests/test_weather_preview_buckets.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Weather preview day-bucketing invariant backing the frontend "Forecast preview" chart fix.

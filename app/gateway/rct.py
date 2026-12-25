@@ -2,6 +2,7 @@
 #
 # app/gateway/rct.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """RctGateway: the only adapter that turns metric names into frames (Requirement 30.17)."""
@@ -14,16 +15,22 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.catalog.registry import RegistryCatalog, RegistryEntry
-from app.clock import Clock
-from app.config import (
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog, RegistryEntry, decode_scalar
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.slave_data import SlaveData, decode_slave_data
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint, decode_timeseries
+from gillbates_rct_protocol.types import Command, DataType, FrameKind
+from gillbates_rct_protocol.values import ScalarValue, decode_string, encode_value
+
+from app.core.clock import Clock
+from app.core.config import (
     SYSTEM_READBACK_TIMEOUT_SECONDS,
     DeviceEntry,
     DeviceKey,
     EndpointKey,
     FreshPeriodicMode,
 )
-from app.errors import (
+from app.core.errors import (
     ActionOutcomeUnknown,
     BudgetExhausted,
     ConfigError,
@@ -57,11 +64,6 @@ from app.gateway.cache import CacheEntry, CacheFreshness, ValueStore, age_second
 from app.gateway.sample_sink import MetricSampleSink
 from app.gateway.vendor import SlaveDiscovery, TransportInfo
 from app.observability.stats import Histogram
-from app.protocol.frames import Frame
-from app.protocol.slave_data import SlaveData, decode_slave_data
-from app.protocol.timeseries import TimeSeriesPoint, decode_timeseries
-from app.protocol.types import Command, DataType, FrameKind
-from app.protocol.values import ScalarValue, decode_string, decode_value, encode_value
 from app.scheduling.budget import BudgetHandle
 from app.scheduling.heartbeat import Heartbeat
 from app.scheduling.periodic import (
@@ -653,17 +655,7 @@ class RctGateway:
         return self._cache.classify(key, entry, now_monotonic=self._clock.monotonic())
 
     def _decode(self, entry: RegistryEntry, payload: bytes) -> ScalarValue:
-        value = decode_value(
-            entry.data_type,
-            payload,
-            byte_width=entry.byte_width,
-            encoding=self._encoding,
-        )
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ProtocolError("invalid_float", name=entry.name)
-        if entry.scale != 1.0 and isinstance(value, float):
-            value *= entry.scale
-        return value
+        return decode_scalar(entry, payload, encoding=self._encoding)
 
     def refund_budget(self, device_id: str, reservation: BudgetHandle | None) -> None:
         """Release every unit a request-local reservation still holds; a no-op once it is spent."""
@@ -1076,15 +1068,7 @@ class RctGateway:
 
     def _written_value(self, entry: RegistryEntry, payload: bytes) -> ScalarValue:
         """Decode what was sent, so a float32-rounded or non-canonical bool readback compares as equal."""
-        value = decode_value(
-            entry.data_type,
-            payload,
-            byte_width=entry.byte_width,
-            encoding=self._encoding,
-        )
-        if entry.scale != 1.0 and isinstance(value, float):
-            value *= entry.scale
-        return value
+        return decode_scalar(entry, payload, encoding=self._encoding)
 
     async def write_metric(
         self, device_id: str, name: str, value: ScalarValue, *, system: bool = False

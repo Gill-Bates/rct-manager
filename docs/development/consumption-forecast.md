@@ -2,8 +2,7 @@
 
 Algorithm, thresholds and evidence of the adaptive next-day consumption forecast
 (`app/optimizer/adaptive.py`). For the user-facing behaviour see
-[Consumption](../energy/consumption.md); for where the code sits see
-[Architecture](architecture.md#consumption-capture-and-forecast).
+[Consumption](../energy/consumption.md).
 
 ## Overview
 

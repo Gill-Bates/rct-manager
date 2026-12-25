@@ -2,6 +2,7 @@
 #
 # app/weather/base.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The weather/solar provider port and its closed error hierarchy.

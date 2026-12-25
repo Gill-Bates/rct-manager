@@ -2,6 +2,7 @@
 #
 # app/gateway/vendor.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-specific diagnostics port; only the diagnostic area may use it (Requirement 30)."""
@@ -10,8 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from app.catalog.registry import RegistryEntry
-from app.protocol.slave_data import SlaveData
+from gillbates_rct_protocol.catalog.registry import RegistryEntry
+from gillbates_rct_protocol.slave_data import SlaveData
+
 from app.transport.endpoint import LockReason
 
 

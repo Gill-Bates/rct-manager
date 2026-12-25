@@ -2,6 +2,7 @@
 #
 # app/api/write_surface.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The single authoritative description of the write-only HTTP surface (Requirement 25).

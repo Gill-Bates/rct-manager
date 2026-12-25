@@ -2,26 +2,30 @@
 #
 # tests/test_config_validation.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Startup aborts of the configuration contract (Requirement 22)."""
 
 import re
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from app.config import (
+import app.core.config as config_module
+from app.core.config import (
     _REMOVED_ENV_NAMES,
     _SECURITY_RELEVANT_ENV_NAMES,
     OPERATOR_FIELDS,
+    DbType,
     Settings,
     format_validation_error,
     load_settings,
     warn_ignored_settings,
 )
-from app.errors import ConfigError
-from app.limits import MAX_POWER_W
+from app.core.errors import ConfigError
+from app.core.limits import MAX_POWER_W
 
 TOKEN = "t" * 40
 
@@ -67,6 +71,44 @@ def test_valid_defaults_load() -> None:
     assert settings.allow_non_loopback_bind is False
     assert settings.docs_public is False
     assert settings.dispatch_live_charge_limit_max_age_seconds == 5.0
+    assert settings.db_type is DbType.INTERNAL
+    assert settings.internal_retention_days == 7
+    assert settings.metrics_export_enabled is False
+    assert settings.export_endpoint() is None
+
+
+@pytest.mark.parametrize("value", [None, "", "  ", " InTeRnAl "])
+def test_internal_is_the_default_for_blank_backend_input(value) -> None:
+    settings = Settings(_env_file=None, db_type=value)
+    assert settings.db_type is DbType.INTERNAL
+    assert settings.export_endpoint() is None
+
+
+@pytest.mark.parametrize("value", [0, -1, 36_501, None, ""])
+def test_internal_retention_rejects_unlimited_or_invalid_input(value) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, internal_retention_days=value)
+
+
+def test_internal_configuration_source_precedence(monkeypatch, tmp_path) -> None:
+    env_file = tmp_path / "internal.env"
+    env_file.write_text("DB_TYPE=\nINTERNAL_RETENTION_DAYS=1\nMETRICS_EXPORT_ENABLED=true\n")
+    settings = load_settings(env_file)
+    assert settings.db_type is DbType.INTERNAL and settings.internal_retention_days == 1
+    assert settings.metrics_export_enabled is True
+    monkeypatch.setenv("INTERNAL_RETENTION_DAYS", "36500")
+    assert load_settings(env_file).internal_retention_days == 36_500
+    assert Settings(_env_file=env_file, internal_retention_days=7).internal_retention_days == 7
+
+
+def test_default_paths_remain_anchored_to_the_project_root() -> None:
+    project_dir = Path(__file__).resolve().parents[1]
+    settings = Settings(_env_file=None)
+    assert config_module._PROJECT_DIR == project_dir
+    assert settings.admin_db_path == project_dir / "data" / "rct.db"
+    assert settings.dispatch_db_path == project_dir / "data" / "rct-dispatch.db"
+    assert settings.write_allowlist_path == project_dir / "app" / "security" / "default_write_allowlist.json"
+    assert settings.write_allowlist_path.is_file()
 
 
 def test_device_host_casing_cannot_bypass_duplicate_endpoint_check() -> None:
@@ -97,7 +139,7 @@ def test_docs_public_is_read_from_dotenv_and_environment(
 ) -> None:
     env_file = tmp_path / "docs.env"
     env_file.write_text(f"DOCS_PUBLIC={raw}\n")
-    with caplog.at_level("WARNING", logger="app.config"):
+    with caplog.at_level("WARNING", logger="app.core.config"):
         assert load_settings(env_file).docs_public is expected
         monkeypatch.setenv("DOCS_PUBLIC", "false" if expected else "true")
         assert load_settings(env_file).docs_public is not expected
@@ -119,20 +161,23 @@ def test_non_loopback_bind_requires_explicit_consent(monkeypatch) -> None:
 def test_non_loopback_bind_with_consent_still_warns_without_proxy_mode(
     monkeypatch, caplog
 ) -> None:
+    # Fresh warn-once state: an earlier test may already have logged this warning.
+    monkeypatch.setattr(config_module, "_WARNED", set())
     monkeypatch.setenv("BIND_ADDRESS", "0.0.0.0")
     monkeypatch.setenv("ALLOW_NON_LOOPBACK_BIND", "true")
-    with caplog.at_level("WARNING", logger="app.config"):
+    with caplog.at_level("WARNING", logger="app.core.config"):
         settings = load_settings()
+        # Settings are re-validated on every admin save; the same misconfiguration warns once.
+        load_settings()
     assert str(settings.bind_address) == "0.0.0.0"
     assert settings.allow_non_loopback_bind is True
-    assert "behind reverse proxy' is off" in " ".join(
-        r.getMessage() for r in caplog.records
-    )
+    warnings = [r for r in caplog.records if "behind reverse proxy' is off" in r.getMessage()]
+    assert len(warnings) == 1
 
 
 def test_fixed_settings_are_named_not_valued(monkeypatch, caplog) -> None:
     monkeypatch.setenv("CACHE_TTL_SECONDS", "777")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         load_settings()
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "CACHE_TTL_SECONDS" in text and "777" not in text
@@ -151,7 +196,7 @@ def test_metrics_endpoint_switch_is_operator_settable(
     monkeypatch, caplog, raw, expected
 ) -> None:
     monkeypatch.setenv("ENABLE_METRICS_ENDPOINT", raw)
-    with caplog.at_level("WARNING", logger="app.config"):
+    with caplog.at_level("WARNING", logger="app.core.config"):
         settings = load_settings()
     assert settings.enable_metrics_endpoint is expected
     assert "ENABLE_METRICS_ENDPOINT" not in " ".join(
@@ -235,7 +280,7 @@ def test_gui_only_variables_are_ignored_with_a_warning_that_names_them_only(
     monkeypatch.setenv("API_TOKENS", f"{TOKEN}:read")
     monkeypatch.setenv("AUTH_REQUIRED", "false")
     monkeypatch.setenv("BEHIND_REVERSE_PROXY", "true")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         settings = load_settings(env_file)
     assert settings.devices == [] and settings.auth_required is True
     assert (
@@ -269,7 +314,7 @@ def test_security_relevant_ignored_settings_stay_a_warning(
     monkeypatch, caplog, name
 ) -> None:
     monkeypatch.setenv(name, "false")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         load_settings()
     messages = _ignored_messages(caplog)
     assert name in messages["WARNING"] and name not in messages["INFO"]
@@ -279,7 +324,7 @@ def test_security_relevant_ignored_settings_stay_a_warning(
 
 def test_other_ignored_settings_are_info_only(monkeypatch, caplog) -> None:
     monkeypatch.setenv("DEVICES", "a=10.0.0.5:1")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         load_settings()
     messages = _ignored_messages(caplog)
     assert "DEVICES" in messages["INFO"] and "settings.env" in messages["INFO"]
@@ -288,7 +333,7 @@ def test_other_ignored_settings_are_info_only(monkeypatch, caplog) -> None:
 
 def test_nothing_is_logged_when_no_ignored_setting_is_set(monkeypatch, caplog) -> None:
     monkeypatch.setenv("BIND_PORT", "9123")  # operator-settable, so it is not ignored
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         assert load_settings().bind_port == 9123
     assert _ignored_messages(caplog) == {"WARNING": "", "INFO": ""}
 
@@ -308,7 +353,7 @@ def test_both_groups_together_cover_every_ignored_setting_exactly_once(
     tmp_path, caplog
 ) -> None:
     candidates = _candidate_names()
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         warn_ignored_settings(
             tmp_path / "absent.env", environ=dict.fromkeys(candidates, "x")
         )
@@ -330,7 +375,7 @@ def test_ignored_settings_never_log_their_values(monkeypatch, tmp_path, caplog) 
     monkeypatch.setenv("API_TOKENS", f"{TOKEN}:read")
     monkeypatch.setenv("BEHIND_REVERSE_PROXY", "unmistakable-dummy-value")
     monkeypatch.setenv("CACHE_TTL_SECONDS", "4242")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         load_settings(env_file)
     whole_log = " ".join(r.getMessage() for r in caplog.records)
     for value in (TOKEN, "unmistakable-dummy-value", "4242", "10.0.0.5"):
@@ -376,7 +421,7 @@ def test_removed_dispatch_hardware_assumptions_warn_and_no_longer_exist(
     and an operator who still exports one has to notice that he never verified anything.
     """
     monkeypatch.setenv(name, "true")
-    with caplog.at_level("INFO", logger="app.config"):
+    with caplog.at_level("INFO", logger="app.core.config"):
         settings = load_settings()
     assert name.lower() not in Settings.model_fields
     assert not hasattr(settings, name.lower())
@@ -426,7 +471,7 @@ def test_structured_device_entry_strips_ipv6_brackets_like_the_text_parser() -> 
     """A DeviceEntry built directly from structured data must canonicalize the host
     the same way the text parser already does, so the transport never receives bracket syntax.
     """
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
 
     entry = DeviceEntry(device_id="a", host="[2001:db8::1]", port=8899)
     assert entry.host == "2001:db8::1"
@@ -440,7 +485,7 @@ def test_host_check_normalizes_surrounding_but_rejects_internal_whitespace() -> 
     while internal whitespace stays a rejected value — and the error message no longer claims that
     surrounding whitespace is rejected.
     """
-    from app.config import DeviceEntry
+    from app.core.config import DeviceEntry
 
     entry = DeviceEntry(device_id="a", host="  example.org  ", port=8899)
     assert entry.host == "example.org"
@@ -453,7 +498,7 @@ def test_strip_ipv6_brackets_contract_matches_its_behavior() -> None:
     """P3-1/CheckComments: the shared helper's documented contract (trim surrounding whitespace and
     the IPv6 bracket wrapper, leave internal whitespace to the caller) matches what it does.
     """
-    from app.hostnames import strip_ipv6_brackets
+    from app.utilities.hostnames import strip_ipv6_brackets
 
     assert strip_ipv6_brackets("  [2001:db8::1]  ") == "2001:db8::1"
     assert strip_ipv6_brackets("  example.org  ") == "example.org"

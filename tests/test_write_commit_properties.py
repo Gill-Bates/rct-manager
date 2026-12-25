@@ -2,6 +2,7 @@
 #
 # tests/test_write_commit_properties.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Property 11: exactly one WRITE frame per write operation from the Commit_Point on."""
@@ -9,12 +10,12 @@
 import asyncio
 from datetime import timedelta
 
+from gillbates_rct_protocol.frames import Frame
+from gillbates_rct_protocol.types import WRITE_COMMANDS, Command
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.config import DeviceKey, EndpointKey
-from app.protocol.frames import Frame
-from app.protocol.types import WRITE_COMMANDS, Command
+from app.core.config import DeviceKey, EndpointKey
 from app.scheduling.retry import RetryConfig, execute_with_retry
 from app.transport.endpoint import EndpointConfig, TransportEndpoint
 from app.transport.types import TransactionOrigin, TransactionRequest

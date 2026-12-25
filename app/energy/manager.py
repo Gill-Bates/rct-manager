@@ -2,6 +2,7 @@
 #
 # app/energy/manager.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The Energy Manager service (design 2.3): one place where a business action becomes a dispatch
@@ -32,8 +33,10 @@ from collections.abc import (
 )
 from datetime import timedelta
 
-from app.clock import Clock
-from app.config import DeviceEntry
+from app.core.clock import Clock
+from app.core.config import DeviceEntry
+from app.core.errors import UnknownDevice
+from app.core.limits import MAX_POWER_W
 from app.dispatch.base import BatteryDispatchPort
 from app.dispatch.capabilities import CapabilityRegistry, GateDecision, evaluate_gate
 from app.dispatch.controller import DispatchRejected
@@ -70,8 +73,6 @@ from app.energy.models import (
 )
 from app.energy.readings import EnergyReadingsPort, absent_readings
 from app.energy.soc_window import effective_target_window
-from app.errors import UnknownDevice
-from app.limits import MAX_POWER_W
 
 log = logging.getLogger(__name__)
 

@@ -2,6 +2,7 @@
 #
 # app/energy/plan_handoff.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """The default-OFF execution handoff (design Part 4).
@@ -152,12 +153,26 @@ class PlanDispatchHandoff:
 
         if not self._enabled:
             # Default, shipped state: compute and log, issue no command.
-            log.info(
-                "Handoff is OFF; would offer %s (target=%s power=%s) for slot %s..%s on device %s",
-                executor_action.value, intent.target_soc_percent, intent.max_power_w,
-                intent.slot_start.isoformat() if intent.slot_start else "none",
-                intent.slot_end.isoformat() if intent.slot_end else "none", device_id,
-            )  # fmt: skip
+            if is_handback:
+                log.info(
+                    "Automatic charging-plan execution is disabled for inverter %s; "
+                    "no grid charging is scheduled for the current time. No command sent.",
+                    device_id,
+                )
+            else:
+                details = ["grid charging"]
+                if intent.target_soc_percent is not None:
+                    details.append(f"to {intent.target_soc_percent:g}% SoC")
+                if intent.max_power_w is not None:
+                    details.append(f"at up to {intent.max_power_w:g} W")
+                log.info(
+                    "Charging-plan preview for inverter %s: %s, scheduled from %s to %s. "
+                    "Automatic execution is disabled; no command sent.",
+                    device_id,
+                    " ".join(details),
+                    slot.start.isoformat(),
+                    slot.end.isoformat(),
+                )
             return False
 
         if self._last_offered.get(device_id) == intent:

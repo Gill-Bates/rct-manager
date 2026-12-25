@@ -1,6 +1,7 @@
 //
 // app/admin/static/js/admin-energy-setup.js
 // Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+// SPDX-License-Identifier: MPL-2.0
 //
 
 'use strict';
@@ -168,6 +169,13 @@ function energyAdvanced(id, getDevice, onChange) {
   const code = numberInput(0, 255, 1);
   const enumWidth = numberInput(1, 4, 1);
   const boolWidth = numberInput(1, 4, 1);
+  const socUnit = element('select', 'form-select form-select-sm');
+  socUnit.required = true;
+  for (const [value, text] of [['', 'Select...'], ['ratio', 'Ratio (0 to 1)'], ['percent', 'Percent (0 to 100)']]) {
+    const option = element('option', null, text);
+    option.value = value;
+    socUnit.append(option);
+  }
   const batterySign = element('select', 'form-select form-select-sm');
   for (const [value, text] of [['', 'Select…'], ['true', 'Positive value discharges the battery'], ['false', 'Positive value charges the battery']]) {
     const option = element('option', null, text);
@@ -195,6 +203,7 @@ function energyAdvanced(id, getDevice, onChange) {
   verifyForm.append(
     field('Device model', model, 'col-sm-6 col-lg-3'), field('Firmware', firmware, 'col-sm-6 col-lg-3'),
     field('Strategy code', code), field('Enum byte width', enumWidth), field('Bool byte width', boolWidth),
+    field('SoC target unit', socUnit),
     field('Battery power sign', batterySign, 'col-sm-6'), field('Grid power sign', gridSign, 'col-sm-6'),
     field('Evidence note', note, 'col-12'), checks, buttonRow,
   );
@@ -208,6 +217,7 @@ function energyAdvanced(id, getDevice, onChange) {
     if (!frame.input.checked || !sequence.input.checked) throw new Error('Confirm the write frame layout and the apply sequence.');
     if (batterySign.value === '') markInvalid(batterySign, 'Select the battery power sign.');
     if (gridSign.value === '') markInvalid(gridSign, 'Select the grid power sign.');
+    if (!['ratio', 'percent'].includes(socUnit.value)) markInvalid(socUnit, 'Select the measured SoC target unit.');
     const numbers = [code, enumWidth, boolWidth];
     if (numbers.some((input) => input.value === '' || !input.checkValidity())) {
       throw new Error('Strategy code (0-255) and both byte widths (1-4) are required.');
@@ -219,7 +229,7 @@ function energyAdvanced(id, getDevice, onChange) {
         soc_strategy_external_code: Number(code.value), enum_byte_width: Number(enumWidth.value),
         bool_byte_width: Number(boolWidth.value), write_frame_layout_verified: frame.input.checked,
         apply_sequence_verified: sequence.input.checked, battery_discharge_positive: batterySign.value === 'true',
-        grid_import_positive: gridSign.value === 'true',
+        grid_import_positive: gridSign.value === 'true', soc_target_unit: socUnit.value,
       }),
     });
     attest.input.checked = false;
@@ -417,6 +427,7 @@ function energyAdvanced(id, getDevice, onChange) {
       code.value = write ? (write.soc_strategy_external_code ?? '') : '';
       enumWidth.value = write ? (write.enum_byte_width ?? '') : '';
       boolWidth.value = write ? (write.bool_byte_width ?? '') : '';
+      socUnit.value = ['ratio', 'percent'].includes(write?.soc_target_unit) ? write.soc_target_unit : '';
       note.value = (write && write.note) || '';
       batterySign.value = isVerified('battery_power_sign_convention') ? String(caps.battery_power_sign_convention.battery_discharge_positive) : '';
       gridSign.value = isVerified('grid_power_sign_convention') ? String(caps.grid_power_sign_convention.grid_import_positive) : '';
@@ -1267,6 +1278,22 @@ function drawBatteryCalibrationChart() {
   });
 }
 
+window.addEventListener('rct-theme-change', () => {
+  if (!calibrationChart) return;
+  const { label, grid, power } = planChartColors($('energy-plan-calibration'));
+  calibrationChart.options.plugins.legend.labels.color = label;
+  for (const axis of Object.values(calibrationChart.options.scales)) {
+    axis.ticks.color = label;
+    axis.grid.color = grid;
+    if (axis.title) axis.title.color = label;
+  }
+  calibrationChart.data.datasets.forEach((dataset, index) => {
+    dataset.borderColor = index === 0 ? power : label;
+    dataset.backgroundColor = dataset.borderColor;
+  });
+  calibrationChart.update('none');
+});
+
 function calibrationCommissioningForm(history, deviceId) {
   const form = element('form', 'd-flex flex-wrap align-items-end gap-2 mb-2');
   const field = element('div');
@@ -1762,7 +1789,6 @@ function setEnergyExpertMode(enabled) {
   const advanced = $('energy-plan-advanced');
   if (advanced) advanced.hidden = !enabled;
   if (enabled && $('energy-plan-device')?.value) void loadBatteryCalibrationHistory($('energy-plan-device').value);
-  for (const node of document.querySelectorAll('#energy-plan-result [data-expert-only]')) node.hidden = !enabled;
   const form = $('energy-plan-limits');
   if (form) {
     form.hidden = !enabled;
@@ -1796,4 +1822,3 @@ function initEnergy() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEnergy(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(pollHardwareStrategies, 300 + Math.random() * 600); });
 }
-

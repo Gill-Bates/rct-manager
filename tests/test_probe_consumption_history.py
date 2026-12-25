@@ -2,6 +2,7 @@
 #
 # tests/test_probe_consumption_history.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Unit tests for the read-only consumption-history probe tool (no hardware, no socket).
@@ -15,9 +16,9 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from gillbates_rct_protocol.timeseries import TimeSeriesPoint
+from gillbates_rct_protocol.types import Command
 
-from app.protocol.timeseries import TimeSeriesPoint
-from app.protocol.types import Command
 from tools.probe_consumption_history import (
     DAY_LOAD_LOG_METRIC,
     ReadOnlyViolation,

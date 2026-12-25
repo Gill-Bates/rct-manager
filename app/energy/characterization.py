@@ -2,6 +2,7 @@
 #
 # app/energy/characterization.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Vendor-neutral, read-only Charge Characterization measurement contract.
@@ -42,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from app.clock import is_aware
+from app.core.clock import is_aware
 
 # The measured fields of a sample, in declaration order. Used to validate values and to let the
 # sampler flag the ones it could not populate.

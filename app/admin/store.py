@@ -2,6 +2,7 @@
 #
 # app/admin/store.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Encrypted settings and admin credentials in a local SQLite database."""
@@ -29,13 +30,13 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.config import Settings, TokenRole
+from app.core.config import Settings, TokenRole
 from app.security.pat import (
     FileToken,
     generate_pat,
     pat_well_formed,
 )
-from app.sqlite_safety import open_hardened_sqlite
+from app.utilities.sqlite_safety import open_hardened_sqlite
 
 log = logging.getLogger(__name__)
 _PASSWORDS = PasswordHasher()
@@ -1125,7 +1126,7 @@ class AdminStore:
                         widget["y"],
                         widget["w"],
                         widget["h"],
-                        1 if widget["visible"] else 0,
+                        1 if widget.get("visible", True) else 0,
                     )
                     for position, widget in enumerate(widgets)
                 ],
@@ -1183,13 +1184,21 @@ class AdminStore:
                 (cutoff_start,),
             )
 
-    def merge_operator_settings(self, current, changes: dict):
+    def merge_operator_settings(self, current, changes: dict, *, devices_before: list[dict] | None = None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT encrypted FROM settings WHERE key='operator_settings'"
             ).fetchone()
             saved = self._decode("operator_settings", row["encrypted"]) if row else {}
+            saved.pop("log_level", None)
+            if devices_before is not None:
+                devices = Settings.model_validate({**current.model_dump(), **saved}).devices
+                actual = [entry.model_dump(mode="json", exclude_none=True) for entry in devices]
+                expected = [entry.model_dump(mode="json", exclude_none=True)
+                            for entry in Settings.model_validate({**current.model_dump(), "devices": devices_before}).devices]
+                if actual != expected:
+                    raise ValueError("The inverter list changed; reload it before applying this change")
             merged = {**saved, **changes}
             updated = Settings.model_validate({**current.model_dump(), **merged})
             db.execute(
@@ -1244,6 +1253,26 @@ class AdminStore:
             db.execute("DELETE FROM sessions")
         return True
 
+    def reissue_bootstrap_password(self) -> str | None:
+        """Replace the generated password while the admin has not changed it; ``None`` once changed."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT encrypted FROM admin_user WHERE username='admin'"
+            ).fetchone()
+            if row is None:
+                return None
+            record = self._decode("admin", row["encrypted"])
+            if not record.get("must_change"):
+                return None
+            password = _bootstrap_password()
+            updated = {**record, "password_hash": _PASSWORDS.hash(password), "must_change": True}
+            db.execute(
+                "UPDATE admin_user SET encrypted=? WHERE username='admin'",
+                (self._encode("admin", updated),),
+            )
+            db.execute("DELETE FROM sessions")
+        return password
     def password_change_pending(self) -> bool:
         """True while the admin still uses the generated bootstrap password."""
         with self.connect() as db:
@@ -1297,6 +1326,7 @@ class AdminStore:
         token, csrf = secrets.token_urlsafe(40), secrets.token_urlsafe(32)
         digest = self._digest(token)
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             lifetime = self._session_lifetime_seconds(db)
             self._purge_sessions(db, lifetime)
             issued_at = int(time.time())

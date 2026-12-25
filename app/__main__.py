@@ -2,6 +2,7 @@
 #
 # app/__main__.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Command line entry point: ``serve`` or ``validate``."""
@@ -15,14 +16,16 @@ import stat
 import sys
 from pathlib import Path
 
+from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+
+from app import __version__
 from app.api.restart import container_ip as _container_ip
 from app.api.restart import in_container as _in_container
-from app.catalog.registry import RegistryCatalog
-from app.config import _MAX_ENV_FILE_BYTES, Settings, load_settings, parse_env_text
-from app.errors import ConfigError
+from app.core.config import _MAX_ENV_FILE_BYTES, Settings, load_settings, parse_env_text
+from app.core.errors import ConfigError
 from app.observability.logging_setup import setup_logging
 from app.security.allowlist import Allowlist
-from app.utilities.banner import environment, print_banner, resolve_version
+from app.utilities.banner import environment, print_banner
 
 log = logging.getLogger("app")
 _DEFAULT_ENV_FILE = Path(__file__).resolve().parent.parent / "settings.env"
@@ -178,7 +181,7 @@ def _serve(env_file: Path | None) -> int:
         return 1
     log.info(
         "rct-api %s starting (%s), pid=%d",
-        resolve_version(),
+        __version__,
         environment(),
         os.getpid(),
     )

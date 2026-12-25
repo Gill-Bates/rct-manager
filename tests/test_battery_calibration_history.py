@@ -2,6 +2,7 @@
 #
 # tests/test_battery_calibration_history.py
 # Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
 #
 
 """Permanent local history of BMS usable-capacity calibrations, keyed by inverter serial."""
