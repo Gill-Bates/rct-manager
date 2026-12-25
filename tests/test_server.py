@@ -938,6 +938,41 @@ async def test_export_cancellation_waits_for_cleanup_before_releasing_ownership(
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize("signal_requested", [False, True])
+async def test_shutdown_blocks_export_queued_before_its_first_execution(monkeypatch, signal_requested):
+    from app.api import app_factory
+    from app.core.clock import SystemClock
+    from app.export import pusher
+
+    starts = []
+
+    class Exporter:
+        def __init__(self, *args):
+            starts.append(True)
+
+        async def run(self):
+            raise RuntimeError("export must not start during shutdown")
+
+    monkeypatch.setattr(pusher, "PushExporter", Exporter)
+    runtime = SimpleNamespace(clock=SystemClock(), settings=object(), shutdown=None, export_supervisor=None)
+    parts = app_factory._Parts(exporter=object())
+    task = asyncio.create_task(app_factory._export_loop(runtime, parts))
+    instance = GracefulServer(uvicorn.Config(lambda *args: None), runtime)
+    if signal_requested:
+        instance._loop = asyncio.get_running_loop()
+        instance.handle_exit(signal.SIGTERM, None)
+    else:
+        instance.request_restart()
+    try:
+        await asyncio.sleep(0)
+        assert not starts and task.done()
+        await task
+        assert runtime.export_supervisor is None and not parts.service.export_enabled
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_cancelled_password_read_is_drained_before_store_close(monkeypatch):
     resources = _startup_resources(monkeypatch)
     entered, released = asyncio.Event(), threading.Event()

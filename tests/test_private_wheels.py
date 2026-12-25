@@ -8,7 +8,13 @@
 """tools/private_wheels.py ties the private wheels to uv.lock; the Dockerfiles share one Python base."""
 
 import importlib.util
+import json
+import os
 import re
+import subprocess
+import sys
+import textwrap
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -306,6 +312,172 @@ def test_the_shared_checker_commit_is_pinned_once_as_a_full_commit():
 
 
 def test_the_image_build_context_is_only_the_wheels_directory():
-    for path in (".github/workflows/release.yml", "setup.conf"):
+    for path, suffix in ((".github/workflows/release.yml", "wheel-artifact/wheels"), ("docker/build.sh", "/wheels")):
         contexts = re.findall(r"wheels=(.+?)\s*\\?$", _text(path), re.MULTILINE)
-        assert contexts and all(context.endswith("wheel-artifact/wheels") for context in contexts), path
+        assert contexts and all(context.rstrip('"').endswith(suffix) for context in contexts), path
+
+
+def test_manual_publication_uses_the_gated_builder():
+    manual = _text("setup.conf").split("# --- Manual Build ---", 1)[1].split("# Dev image only", 1)[0]
+    assert 'IMAGE_TAGS="${VERSION} latest" PLATFORM=linux/amd64 docker/build.sh' in manual
+    assert "docker buildx build" not in manual
+    result = subprocess.run(["bash", "-n"], input=manual, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+IMAGE_ID = "sha256:" + "a" * 64
+PUSH_DIGEST = "sha256:" + "c" * 64
+FAKE_DOCKER = """
+import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ['CALL_LOG'], 'a') as stream:
+    stream.write(json.dumps(args) + '\\n')
+failure = os.environ.get('FAIL_STAGE', '')
+if args[:2] == ['buildx', 'build']:
+    if '--push' in args:
+        raise SystemExit('unchecked buildx push')
+    if args[args.index('--target') + 1] == 'export':
+        dest = args[args.index('--output') + 1].split('dest=', 1)[1]
+        shutil.copytree(os.environ['SEALED_ARTIFACT'], dest, dirs_exist_ok=True)
+elif args[:2] == ['image', 'inspect']:
+    count = Path(os.environ['INSPECT_COUNT'])
+    current = int(count.read_text()) if count.exists() else 0
+    count.write_text(str(current + 1))
+    print('sha256:' + ('b' if failure == 'drift' and current else 'a') * 64)
+elif args[:1] == ['run']:
+    if 'tree' in args and failure == 'tree':
+        raise SystemExit(1)
+    if 'imports' in args and failure == 'imports':
+        raise SystemExit(1)
+    if '-d' in args:
+        print('smoke-container')
+elif args[:1] == ['inspect']:
+    print('exited unhealthy' if failure == 'smoke' else 'running healthy')
+elif args[:1] == ['exec']:
+    if 'stat' in args:
+        print('0' if failure == 'privilege' else '10001')
+    elif 'tomllib' in args[-1]:
+        print(os.environ['APP_VERSION'])
+elif args[:1] == ['push']:
+    print('verified: digest: sha256:' + 'c' * 64 + ' size: 123')
+elif args[:3] == ['buildx', 'imagetools', 'inspect']:
+    print('sha256:' + 'c' * 64)
+"""
+FAKE_SCANNER = """
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args == ['--version']:
+    print('Version: reviewed-test-release')
+    raise SystemExit(0)
+with open(os.environ['CALL_LOG'], 'a') as stream:
+    stream.write(json.dumps(['scan', *args]) + '\\n')
+report = {'SchemaVersion': 2, 'ArtifactName': args[-1], 'Results': [
+    {'Class': cls, 'Target': cls, 'Packages': [{'Name': 'demo'}]}
+    for cls in ('os-pkgs', 'lang-pkgs')]}
+if os.environ.get('FAIL_STAGE') == 'scan':
+    report['Results'][0]['Vulnerabilities'] = [
+        {'VulnerabilityID': 'CVE-test', 'Severity': 'HIGH', 'FixedVersion': '2'}]
+Path(args[args.index('--output') + 1]).write_text(json.dumps(report))
+"""
+
+
+def _publish_environment(tmp_path, monkeypatch, failure):
+    artifact = tmp_path / "sealed"
+    (artifact / "wheels").mkdir(parents=True)
+    (artifact / "checker").mkdir()
+    for name in private_wheels.CHECKER_FILES:
+        (artifact / "checker" / name).write_text("# Mocked image-side execution only\n", encoding="utf-8")
+    for name, data in private_wheels.locked_packages(ROOT / "uv.lock", PREFIX).items():
+        filename = f"{name.replace('-', '_')}-{data['version']}-cp314-cp314-linux_x86_64.whl"
+        _wheel(artifact / "wheels" / filename, name, data["version"])
+    private_wheels.seal(artifact)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, source in (("docker", FAKE_DOCKER), ("trivy", FAKE_SCANNER)):
+        executable = bin_dir / name
+        executable.write_text(f"#!{sys.executable}\n" + textwrap.dedent(source), encoding="utf-8")
+        executable.chmod(0o755)
+    (bin_dir / "python3").symlink_to(sys.executable)
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CALL_LOG", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setenv("INSPECT_COUNT", str(tmp_path / "inspects"))
+    monkeypatch.setenv("SEALED_ARTIFACT", str(artifact))
+    monkeypatch.setenv("BUILD_EVIDENCE_DIR", str(evidence))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("RELEASE_TOKEN", "mock-build-token")
+    monkeypatch.setenv("TRIVY_BINARY", str(bin_dir / "trivy"))
+    monkeypatch.setenv("TRIVY_SHA256", private_wheels._digest(bin_dir / "trivy"))
+    monkeypatch.setenv("APP_VERSION", tomllib.loads(_text("pyproject.toml"))["project"]["version"])
+    monkeypatch.setenv("FAIL_STAGE", failure)
+    return evidence, tmp_path / "calls.jsonl"
+
+
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+def test_local_publish_checks_the_finished_image_before_promoting_its_digest(tmp_path, monkeypatch, platform):
+    evidence, log = _publish_environment(tmp_path, monkeypatch, "")
+    monkeypatch.setenv("PLATFORM", platform)
+    monkeypatch.setenv("IMAGE_TAGS", "1.2.3 latest")
+    result = subprocess.run(
+        ["bash", str(ROOT / "docker/build.sh")], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    builds = [call for call in calls if call[:2] == ["buildx", "build"]]
+    assert len(builds) == 2
+    assert [call[call.index("--target") + 1] for call in builds] == ["export", "runtime"]
+    assert all(call[call.index("--platform") + 1] == platform for call in builds)
+    assert "--load" in builds[1] and all("--push" not in call for call in builds)
+    tree = next(i for i, call in enumerate(calls) if "tree" in call)
+    imports = next(i for i, call in enumerate(calls) if "imports" in call)
+    smoke = next(i for i, call in enumerate(calls) if call[0] == "run" and "-d" in call)
+    scan = next(i for i, call in enumerate(calls) if call[0] == "scan")
+    push = next(i for i, call in enumerate(calls) if call[0] == "push")
+    assert tree < imports < smoke < scan < push
+    assert calls[push - 1][:2] == ["image", "inspect"]
+    assert calls[push - 1][-1] == calls[push][-1] == builds[1][builds[1].index("-t") + 1]
+    assert IMAGE_ID in calls[tree] and IMAGE_ID in calls[imports] and IMAGE_ID in calls[smoke]
+    assert "--network" in calls[tree] and "none" in calls[tree] and "/check/check_private_packages.py" in calls[tree]
+    assert "/check/private_wheels.py" in calls[imports]
+    assert calls[scan][-1] == IMAGE_ID and calls[scan][calls[scan].index("--image-src") + 1] == "docker"
+    assert calls[scan][calls[scan].index("--ignorefile") + 1] == "/dev/null"
+    promotions = [call for call in calls if call[:3] == ["buildx", "imagetools", "create"]]
+    assert len(promotions) == 2
+    assert all(call[-1].endswith("@" + PUSH_DIGEST) for call in promotions)
+    assert calls[-1] == ["rm", "-f", "smoke-container"]
+    retained = next(evidence.iterdir())
+    assert (retained / "image-id").read_text().strip() == IMAGE_ID
+    assert (retained / "trivy.json").is_file() and (retained / "digest").read_text() == PUSH_DIGEST
+    artifact_path = calls[tree][calls[tree].index("-v") + 1].split(":/check:ro")[0]
+    assert not Path(artifact_path).parent.exists()
+
+
+@pytest.mark.parametrize("failure", ["tree", "imports", "smoke", "privilege", "scan", "drift", "checksum"])
+def test_local_publish_fails_closed_before_any_push(tmp_path, monkeypatch, failure):
+    evidence, log = _publish_environment(tmp_path, monkeypatch, failure)
+    if failure == "checksum":
+        monkeypatch.setenv("TRIVY_SHA256", "0" * 64)
+    result = subprocess.run(
+        ["bash", str(ROOT / "docker/build.sh")], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode != 0
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    assert not any(call[0] == "push" or call[:3] == ["buildx", "imagetools", "create"] for call in calls)
+    assert not any("--push" in call for call in calls)
+    if failure in ("smoke", "privilege", "scan", "drift"):
+        assert calls[-1] == ["rm", "-f", "smoke-container"]
+    if failure == "scan":
+        assert (next(evidence.iterdir()) / "trivy.json").is_file()
+
+
+@pytest.mark.parametrize("argument", ["--push", "--output=type=registry", "--platform=linux/arm64", "--target=build"])
+def test_extra_build_arguments_cannot_bypass_finished_image_checks(tmp_path, monkeypatch, argument):
+    _, log = _publish_environment(tmp_path, monkeypatch, "")
+    result = subprocess.run(
+        ["bash", str(ROOT / "docker/build.sh"), argument], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode != 0 and "unsupported build argument" in result.stderr
+    assert not log.exists()

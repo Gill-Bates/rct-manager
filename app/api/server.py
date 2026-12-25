@@ -81,12 +81,17 @@ class GracefulServer(uvicorn.Server):
             return
         log.info("Received signal %s, starting shutdown", signal.Signals(sig).name)
         self._drain_requested = True
+        self._freeze_export()
         self._loop.call_soon_threadsafe(self._start_drain)
 
-    def _start_drain(self) -> None:
+    def _freeze_export(self) -> None:
+        self._runtime.export_stopping = True
         supervisor = getattr(self._runtime, "export_supervisor", None)
         if supervisor is not None:
             supervisor.begin_shutdown()
+
+    def _start_drain(self) -> None:
+        self._freeze_export()
         # Keep a reference: the loop holds tasks weakly and could drop the drain mid-flight.
         if self._runtime.shutdown is not None:
             self._drain = asyncio.get_running_loop().create_task(self._run_drain())

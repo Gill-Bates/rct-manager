@@ -121,6 +121,65 @@ async def test_filtered_record_reaches_the_hub_unrelated_does_not():
         assert queue.empty()  # the unrelated record never entered the stream
 
 
+async def test_export_watchdog_transitions_reach_tsdb_stream_without_other_services():
+    from gillbates_watchdog import ServiceSpec, ServiceSupervisor, SupervisionPolicy
+
+    from tests.conftest import ManualClock
+
+    hub = EventHub()
+    register_tsdb_log_type(hub)
+    hub.bind_loop(asyncio.get_running_loop())
+    handler = TsdbLogHandler(hub)
+    logging.getLogger().addHandler(handler)
+    logging.getLogger().setLevel(logging.INFO)
+    clock = ManualClock()
+    supervisor = ServiceSupervisor(
+        SupervisionPolicy(crash_limit=1, degraded_retry=1, stable_after=1, check_interval=0.001, jitter=0),
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+    )
+    starts = 0
+    restarted = asyncio.Event()
+
+    async def run():
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            raise RuntimeError("failed export")
+        restarted.set()
+        await asyncio.Future()
+
+    async def next_event(queue, event):
+        while True:
+            record = await queue.get()
+            assert "other-service" not in record.data["message"]
+            if f"event={event} " in record.data["message"]:
+                return record
+
+    try:
+        async with asyncio.timeout(5), hub.subscribe(TSDB_LOG_EVENT) as (_, queue):
+            noise = _record("gillbates_watchdog.supervisor", "other-service noise")
+            noise.service = "other-service"
+            handler.emit(noise)
+            supervisor.add(ServiceSpec("metrics-export", run))
+            crash = await next_event(queue, "crashed")
+            assert crash.data["level"] == "ERROR" and "RuntimeError" in crash.data["message"]
+            assert crash.data["logger"] == "gillbates_watchdog.supervisor"
+            degraded = await next_event(queue, "degraded")
+            assert degraded.data["level"] == "ERROR"
+            backoff = await next_event(queue, "restarting")
+            assert "backoff=1.0s" in backoff.data["message"]
+            clock.advance(1)
+            await restarted.wait()
+            clock.advance(1)
+            recovered = await next_event(queue, "recovered")
+            assert recovered.data["level"] == "INFO" and "state=running" in recovered.data["message"]
+    finally:
+        await supervisor.stop(timeout=0)
+        logging.getLogger().removeHandler(handler)
+        hub.close()
+
+
 @pytest.mark.asyncio
 async def test_backlog_is_replayed_to_a_new_subscriber():
     hub = EventHub()

@@ -64,6 +64,7 @@ class Runtime:
     dispatch_control_registers: frozenset[str] = frozenset()
     export_task: asyncio.Task | None = None  # the running push-exporter task; an explicit handle (not list position)
     export_supervisor: ServiceSupervisor | None = None
+    export_stopping: bool = False
     # Set when a device reconfiguration failed after the old graph was torn down: the live graph is
     # then partial, so readiness must not report the service as healthy.
     graph_failed: bool = False

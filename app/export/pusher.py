@@ -284,7 +284,7 @@ class PushExporter:
                 self._failures = 0
                 return True
             timestamp_ns = round(self._clock.now().timestamp() * 1_000_000_000)
-            lines = build_lines(samples, self.measurement, timestamp_ns)
+            lines = build_lines(samples, self.measurement, timestamp_ns, db_type=self._settings.db_type)
             self._columns = frozenset(name for name, _, _ in samples) | {k for _, tags, _ in samples for k in tags}
             status, rejected_status = await self._worker(self._persist, lines)
             self._buffer_status(status, rejected_status)

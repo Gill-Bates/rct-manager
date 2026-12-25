@@ -902,7 +902,7 @@ def test_day_logger_discards_invalid_and_implausible_values() -> None:
 
     class _Gateway:
         async def query_history_series(self, device_id, name, before):
-            return tuple(
+            return (TimeSeriesPoint(datetime(1970, 1, 1, tzinfo=UTC), 20.0),) + tuple(
                 TimeSeriesPoint(datetime(2026, 10, day, 23, 59, 59, tzinfo=UTC), value)
                 for day, value in (
                     (14, float("nan")),
@@ -919,6 +919,70 @@ def test_day_logger_discards_invalid_and_implausible_values() -> None:
         )
     )
     assert [(r.local_date.day, r.energy_wh) for r in readings] == [(11, 9_000.0)]
+
+
+@pytest.mark.parametrize(
+    ("before", "echo_offset", "expected_query", "error_code"),
+    [
+        (datetime(2026, 1, 1, microsecond=1, tzinfo=UTC), 0, 1767225601, None),
+        (datetime(2026, 1, 1, tzinfo=UTC), 0, 1767225600, None),
+        (datetime(2026, 1, 1, tzinfo=UTC), 1, 1767225600, "timeseries_query_mismatch"),
+        (datetime(2026, 1, 1, tzinfo=UTC).replace(tzinfo=None), 0, None, "timeseries_query_out_of_range"),
+        (datetime(2038, 1, 19, 3, 14, 7, tzinfo=UTC), 0, 2147483647, None),
+        (datetime(2038, 1, 19, 3, 14, 7, microsecond=1, tzinfo=UTC), 0, None, "timeseries_query_out_of_range"),
+    ],
+)
+async def test_history_query_boundary_and_echo_keep_read_only_fifo_contract(
+    before, echo_offset, expected_query, error_code
+):
+    import struct
+    from types import SimpleNamespace
+
+    from gillbates_rct_protocol.catalog.registry import RegistryCatalog
+    from gillbates_rct_protocol.catalog.shipped import shipped_registry_path
+    from gillbates_rct_protocol.types import Command
+
+    from app.core.config import DeviceEntry
+    from app.core.errors import ProtocolError
+    from app.gateway.cache import MemoryCache
+    from app.gateway.rct import DeviceBinding, RctGateway
+    from app.security.allowlist import Allowlist
+    from app.transport.types import TransactionOrigin
+    from tests.conftest import ManualClock
+
+    submitted = []
+
+    async def submit(request):
+        submitted.append(request)
+        query = int.from_bytes(request.frame.payload, "big", signed=True)
+        payload = struct.pack(">I", query + echo_offset) + struct.pack(">If", query - 1, 12450.0)
+        return SimpleNamespace(error=None, frame=SimpleNamespace(payload=payload))
+
+    clock = ManualClock()
+    catalog = RegistryCatalog.from_file(shipped_registry_path())
+    gateway = RctGateway(catalog, MemoryCache(30, 30), clock, Allowlist({}, catalog))
+    device = DeviceEntry(device_id="main", host="10.0.0.5")
+    gateway.add_device(
+        DeviceBinding(device, SimpleNamespace(maintenance=lambda: False), SimpleNamespace(submit=submit))
+    )
+    if error_code is None:
+        points = await gateway.query_history_series("main", "logger_day_eload_log_ts", before)
+        assert [(point.timestamp, point.value) for point in points] == [
+            (datetime.fromtimestamp(expected_query - 1, UTC), 12450.0)
+        ]
+    else:
+        with pytest.raises(ProtocolError) as caught:
+            await gateway.query_history_series("main", "logger_day_eload_log_ts", before)
+        assert caught.value.code == error_code
+    if expected_query is None:
+        assert submitted == []
+    else:
+        assert len(submitted) == 1
+        request = submitted[0]
+        assert request.origin is TransactionOrigin.SYSTEM_READ and request.kind == "read"
+        assert request.frame.command is Command.WRITE
+        assert request.frame.payload == struct.pack(">i", expected_query)
+        assert request.idempotent and request.charge is None
 
 
 # --- F2: retention prune indexes exist after init (review finding 2) ---------------------------

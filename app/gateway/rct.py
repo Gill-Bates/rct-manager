@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from gillbates_rct_history import encode_query
 from gillbates_rct_protocol.catalog.registry import RegistryCatalog, RegistryEntry, decode_scalar
 from gillbates_rct_protocol.frames import Frame
 from gillbates_rct_protocol.slave_data import SlaveData, decode_slave_data
@@ -1194,8 +1195,8 @@ class RctGateway:
             raise UnknownMetric(name=name)
         if binding.endpoint.maintenance():
             raise DeviceMaintenance()
-        query = int(before.timestamp())
         try:
+            query = encode_query(before)
             payload = encode_value(entry.data_type, query)
         except (OverflowError, ValueError):
             raise ProtocolError("timeseries_query_out_of_range", name=name) from None

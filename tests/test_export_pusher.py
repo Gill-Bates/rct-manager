@@ -30,10 +30,10 @@ from gillbates_questdb_client import (
 )
 from gillbates_tsdb_sqlite import TS_MAX, InvalidPointError, open_store
 
-from app.core.config import Settings
+from app.core.config import DbType, Settings
 from app.export.buffer import MAX_PAYLOAD_BYTES, REPLAY_RECORDS
 from app.export.internal import DAY_US, MAX_CAPTURE_SAMPLES, InternalMetricsStore
-from app.export.lineprotocol import batches, build_lines, escape_key, escape_measurement
+from app.export.lineprotocol import batches, build_lines
 from app.export.pusher import MAX_BACKOFF_SECONDS, PushError, PushExporter, influxdb_config, to_push_error
 from app.observability.exporter import MetricsExporter, _labels
 from app.observability.stats import ServiceCounters
@@ -908,25 +908,63 @@ async def test_collect_runs_on_the_event_loop_thread(server) -> None:
     assert seen == [threading.get_ident()]
 
 
-def test_escaping() -> None:
-    assert escape_measurement("my table,x") == "my\\ table\\,x"
-    assert escape_key("a b,c=d") == "a\\ b\\,c\\=d"
-    assert "\n" not in escape_key("a\nb")
-    assert escape_key("a\\") == "a\\\\"
-    assert escape_measurement("m\\ x") == "m\\\\\\ x"
-    assert build_lines([("m", {"t": "a\\"}, 1.0)], "r", 1) == ["r,t=a\\\\ m=1.0 1"]
+@pytest.mark.parametrize("db_type", [DbType.INFLUXDB_V2, DbType.QUESTDB])
+def test_escaping(db_type) -> None:
+    assert build_lines([("a b,c=d", {"t": "on x,y=z"}, 1.0)], "my table,x", 1, db_type=db_type) == [
+        "my\\ table\\,x,t=on\\ x\\,y\\=z a\\ b\\,c\\=d=1.0 1"
+    ]
+    assert build_lines([("m", {"t": "a\\b"}, 1.0)], "r", 1, db_type=db_type) == [
+        "r,t=a\\\\b m=1.0 1" if db_type is DbType.QUESTDB else "r,t=a\\b m=1.0 1"
+    ]
+    if db_type is DbType.QUESTDB:
+        assert build_lines([("m", {"t": "a\\"}, 1.0)], "r", 1, db_type=db_type) == ["r,t=a\\\\ m=1.0 1"]
+        with pytest.raises(ValueError):
+            build_lines([("m", {"t": "a\nb"}, 1.0)], "r", 1, db_type=db_type)
+    else:
+        assert build_lines([("m", {"t": "a\nb"}, 1.0)], "r", 1) == ["r,t=a\\ b m=1.0 1"]
+        with pytest.raises(ValueError):
+            build_lines([("m", {"t": "a\\"}, 1.0)], "r", 1)
+    with pytest.raises(ValueError):
+        build_lines([("m", {}, 1.0)], "m\\ x", 1, db_type=db_type)
+    with pytest.raises(ValueError):
+        build_lines(
+            [("a\nb", {}, 1.0), ("a b" if db_type is DbType.INFLUXDB_V2 else "a\\nb", {}, 2.0)],
+            "r",
+            1,
+            db_type=db_type,
+        )
 
 
-def test_groups_fields_by_tag_set_and_writes_floats() -> None:
+@pytest.mark.parametrize("db_type", [DbType.INFLUXDB_V2, DbType.QUESTDB])
+async def test_capture_persists_backend_specific_labels_before_delivery(db_type) -> None:
+    options = (
+        {**INFLUX, "influxdb_hostname": "localhost"}
+        if db_type is DbType.INFLUXDB_V2
+        else {"db_type": "questdb", "questdb_hostname": "localhost"}
+    )
+    exporter, stats = _exporter(**options)
+    exporter._exporter.collect = lambda: [("power", {"device": "a\\b"}, 5)]
+    assert await exporter._capture()
+    label = "a\\b" if db_type is DbType.INFLUXDB_V2 else "a\\\\b"
+    timestamp = round(exporter._clock.now().timestamp() * 1_000_000_000)
+    with open_store(exporter._outbox.path) as store:
+        assert [record.payload for record in store.read_records()] == [
+            f"rct,device={label} power=5.0 {timestamp}\n".encode()
+        ]
+    assert stats.export_success == 0 and stats.export_buffer_records == 1
+
+
+@pytest.mark.parametrize("db_type", [DbType.INFLUXDB_V2, DbType.QUESTDB])
+def test_groups_fields_by_tag_set_and_writes_floats(db_type) -> None:
     samples = [
-        ("rct_grid_power", {"device": "main"}, 5.0),
+        ("rct_grid_power", {"device": "main"}, 5),
         ("rct_battery_soc", {"device": "main"}, 0.5),
         ("rct_api_requests_total", {}, 7.0),
         ("rct_state", {"device": "main", "state": "on x"}, 1.0),
         ("bad", {"device": "main"}, math.nan),
         ("inf", {"device": "main"}, math.inf),
     ]
-    lines = build_lines(samples, "rct", 42)
+    lines = build_lines(samples, "rct", 42, db_type=db_type)
     assert lines == [
         "rct rct_api_requests_total=7.0 42",
         "rct,device=main rct_battery_soc=0.5,rct_grid_power=5.0 42",
@@ -952,6 +990,10 @@ def test_empty_tag_values_are_dropped_and_batches_split() -> None:
     assert build_lines([("m", {"device": ""}, 1.0)], "t", 1) == ["t m=1.0 1"]
     chunks = batches([f"l{i}" for i in range(5)], size=2)
     assert chunks == ["l0\nl1\n", "l2\nl3\n", "l4\n"]
+    assert batches([]) == []
+    assert batches(["", "l0", " ", "l1"], size=1) == ["l0\n", "l1\n"]
+    with pytest.raises(ValueError):
+        batches(["l0"], size=0)
 
 
 def test_labels_keep_pairs_for_the_exporter() -> None:

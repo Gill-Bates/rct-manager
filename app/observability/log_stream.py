@@ -41,7 +41,7 @@ TSDB_LOG_EVENT = "tsdb.log"
 #                           ``app.export.questdb_admin`` and the rest of ``app/export/`` (each uses
 #                           ``logging.getLogger(__name__)``, so names are ``app.export.*``).
 #   - ``app.api.app_factory`` carries the metrics-export lifecycle logging in
-#                           ``app/api/app_factory.py`` (``_export_loop``, "Metrics export stopped",
+#                           ``app/api/app_factory.py`` (``_export_loop``,
 #                           the ``_await_password_change`` "starting ... export" line).
 # ``app.admin.api`` is intentionally excluded: ``_tsdb_view`` only assembles the status dict and logs
 # nothing export-specific; that status stays on the page as a separate tile, never as log output.
@@ -90,7 +90,10 @@ class TsdbLogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            if is_tsdb_logger(record.name):
+            export_watchdog = (
+                record.name == "gillbates_watchdog.supervisor" and getattr(record, "service", None) == "metrics-export"
+            )
+            if is_tsdb_logger(record.name) or export_watchdog:
                 self._hub.publish(TSDB_LOG_EVENT, build_log_event(record))
         except Exception:  # noqa: BLE001 - a handler must never raise into the logging call
             self.handleError(record)

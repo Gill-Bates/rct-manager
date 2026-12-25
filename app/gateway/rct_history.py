@@ -13,7 +13,6 @@ local wall-clock dates as UTC-labelled values.
 """
 
 import logging
-import math
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -25,6 +24,7 @@ from gillbates_rct_history import (
     LoggerTimeoutError,
     family_of,
     resolve_day_points,
+    valid_points,
     walk_back,
     wire_label,
 )
@@ -62,11 +62,8 @@ class RctDailyConsumptionHistory:
         )
         cutoff = before.astimezone(zone).date()
         values: dict[date, list[float]] = {}
-        for point in points:
-            if (
-                not math.isfinite(point.value)
-                or not 0.0 <= point.value <= MAX_PLAUSIBLE_DAY_WH
-            ):
+        for point in valid_points(points):
+            if not 0.0 <= point.value <= MAX_PLAUSIBLE_DAY_WH:
                 continue
             # The day logger encodes local wall-clock fields in a UTC-labelled timestamp.
             day = point.timestamp.date()
@@ -183,12 +180,8 @@ class RctCommissioningHistory:
         earliest: datetime | None = None
         try:
             async for page in walk_back(transport, series, before=now, max_pages=MAX_COMMISSIONING_PAGES):
-                for point in page.points:
-                    if (
-                        math.isfinite(point.value)
-                        and point.value > 0
-                        and point.timestamp >= MIN_PLAUSIBLE_COMMISSIONING
-                    ):
+                for point in valid_points(page.points):
+                    if point.value > 0 and point.timestamp >= MIN_PLAUSIBLE_COMMISSIONING:
                         earliest = point.timestamp if earliest is None else min(earliest, point.timestamp)
                 if page.end is not None:
                     return earliest

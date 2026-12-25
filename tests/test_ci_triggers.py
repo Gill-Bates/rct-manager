@@ -1,3 +1,10 @@
+#!/usr/bin/env python3
+#
+# tests/test_ci_triggers.py
+# Copyright (C) 2026 Gill-Bates http://github.com/Gill-Bates
+# SPDX-License-Identifier: MPL-2.0
+#
+
 """Code CI selection must not rebuild unchanged branches or documentation-only updates."""
 
 import fnmatch

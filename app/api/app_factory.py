@@ -947,11 +947,21 @@ async def _export_loop(runtime: Runtime, parts: _Parts) -> None:
     """Supervise export independently of device and dispatch jobs."""
     from app.export.pusher import PushExporter
 
+    def stopping() -> bool:
+        return getattr(runtime, "export_stopping", False) or (
+            getattr(getattr(runtime, "shutdown", None), "plan", None) is not None
+        )
+
+    if stopping():
+        return
     supervisor = ServiceSupervisor(clock=runtime.clock.monotonic, sleep=runtime.clock.sleep)
     runtime.export_supervisor = supervisor
     runs: set[asyncio.Task] = set()
 
     async def run_export() -> None:
+        if stopping():
+            supervisor.begin_shutdown()
+            return
         task = asyncio.current_task()
         assert task is not None
         runs.add(task)
@@ -967,6 +977,8 @@ async def _export_loop(runtime: Runtime, parts: _Parts) -> None:
             task.cancel()
 
     try:
+        if stopping():
+            return
         supervisor.add(ServiceSpec("metrics-export", run_export, request_stop=request_stop))
         await asyncio.Future()
     finally:
@@ -1061,7 +1073,7 @@ def _lifespan(
 
         def start_export_task() -> None:
             nonlocal export_task
-            if is_closing():
+            if is_closing() or getattr(runtime, "export_stopping", False):
                 return
             if (
                 runtime.settings.db_type is not None
@@ -1749,6 +1761,7 @@ def _lifespan(
         finally:
             primary_error = sys.exception()
             closing = True  # an in-flight reconfiguration stops starting work from here on
+            runtime.export_stopping = True
             supervisor = getattr(runtime, "export_supervisor", None)
             if supervisor is not None:
                 supervisor.begin_shutdown()
